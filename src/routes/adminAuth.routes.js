@@ -5,18 +5,22 @@ const {
   getCurrentAdmin,
   logoutAdmin,
 } = require("../controllers/adminAuth.controller");
+const { protect } = require("../middlewares/auth.middleware");
+const { authorizeRoles } = require("../middlewares/rbac.middleware");
 const { validate } = require("../middlewares/validate.middleware");
 const {
   adminLoginSchema,
   refreshTokenSchema,
 } = require("../validations/adminAuth.validation");
-const { protect } = require("../middlewares/auth.middleware");
+const { ROLES } = require("../constants/roles");
 
 const router = express.Router();
 
+const internalRoles = [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SEO_MANAGER];
+
 router.post("/login", validate(adminLoginSchema), loginAdmin);
 router.post("/refresh-token", validate(refreshTokenSchema), refreshToken);
-router.get("/me", protect, getCurrentAdmin);
-router.post("/logout", protect, logoutAdmin);
+router.get("/me", protect, authorizeRoles(...internalRoles), getCurrentAdmin);
+router.post("/logout", protect, authorizeRoles(...internalRoles), logoutAdmin);
 
 module.exports = router;

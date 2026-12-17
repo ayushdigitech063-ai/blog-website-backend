@@ -1,12 +1,13 @@
 const express = require("express");
 const publicRoutes = require("./public.routes");
 const adminAuthRoutes = require("./adminAuth.routes");
+const authorAuthRoutes = require("./authorAuth.routes");
 const categoryRoutes = require("./category.routes");
+const userRoutes = require("./user.routes");
 const { sendResponse } = require("../utils/ApiResponse");
 
 const router = express.Router();
 
-// Health Check Endpoint
 router.get("/health", (req, res) => {
   return sendResponse(
     res,
@@ -20,11 +21,10 @@ router.get("/health", (req, res) => {
   );
 });
 
-// 1. Public Routes (No Auth Required)
 router.use("/public", publicRoutes);
-
-// 2. Admin & Protected Routes (Auth Required)
 router.use("/admin/auth", adminAuthRoutes);
+router.use("/author/auth", authorAuthRoutes);
 router.use("/admin/categories", categoryRoutes);
+router.use("/admin/users", userRoutes);
 
 module.exports = router;
