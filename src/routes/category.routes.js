@@ -1,0 +1,61 @@
+const express = require("express");
+const {
+  createCategory,
+  getAdminCategories,
+  updateCategory,
+  reorderNavbarCategories,
+  deleteCategory,
+} = require("../controllers/category.controller");
+const { protect } = require("../middlewares/auth.middleware");
+const { authorizeRoles } = require("../middlewares/rbac.middleware");
+const { validate } = require("../middlewares/validate.middleware");
+const {
+  createCategorySchema,
+  updateCategorySchema,
+  reorderNavbarSchema,
+  categoryIdParamSchema,
+} = require("../validations/category.validation");
+const { ROLES } = require("../constants/roles");
+
+const router = express.Router();
+
+// Is file ke sabhi routes login-protected hain
+router.use(protect);
+
+// Admin View Route (Super Admin, Admin & Editor can view all including inactive)
+router.get(
+  "/all",
+  authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.EDITOR),
+  getAdminCategories
+);
+
+// Super Admin Exclusive Write Routes
+router.post(
+  "/",
+  authorizeRoles(ROLES.SUPER_ADMIN),
+  validate(createCategorySchema),
+  createCategory
+);
+
+router.patch(
+  "/navbar/reorder",
+  authorizeRoles(ROLES.SUPER_ADMIN),
+  validate(reorderNavbarSchema),
+  reorderNavbarCategories
+);
+
+router.patch(
+  "/:id",
+  authorizeRoles(ROLES.SUPER_ADMIN),
+  validate(updateCategorySchema),
+  updateCategory
+);
+
+router.delete(
+  "/:id",
+  authorizeRoles(ROLES.SUPER_ADMIN),
+  validate(categoryIdParamSchema),
+  deleteCategory
+);
+
+module.exports = router;

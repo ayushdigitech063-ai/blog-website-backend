@@ -1,0 +1,63 @@
+const { asyncHandler } = require("../utils/asyncHandler");
+const { sendResponse } = require("../utils/ApiResponse");
+const {
+  createCategoryService,
+  updateCategoryService,
+  reorderNavbarCategoriesService,
+  getNavbarCategoriesService,
+  getAllCategoriesTreeService,
+  deleteCategoryService,
+} = require("../services/category.service");
+
+const createCategory = asyncHandler(async (req, res) => {
+  const category = await createCategoryService(req.validatedData.body, req.user._id);
+  const label = category.parentCategory ? "Subcategory" : "Category";
+  return sendResponse(res, 201, category, `${label} created successfully`);
+});
+
+const getNavbarCategories = asyncHandler(async (req, res) => {
+  const categories = await getNavbarCategoriesService();
+  return sendResponse(res, 200, categories, "Navbar categories fetched successfully");
+});
+
+const getPublicCategories = asyncHandler(async (req, res) => {
+  const categories = await getAllCategoriesTreeService({ includeInactive: false });
+  return sendResponse(res, 200, categories, "All active categories fetched successfully");
+});
+
+const getAdminCategories = asyncHandler(async (req, res) => {
+  const categories = await getAllCategoriesTreeService({ includeInactive: true });
+  return sendResponse(res, 200, categories, "All categories fetched for admin");
+});
+
+const updateCategory = asyncHandler(async (req, res) => {
+  const updated = await updateCategoryService(
+    req.validatedData.params.id,
+    req.validatedData.body,
+    req.user._id
+  );
+  return sendResponse(res, 200, updated, "Category updated successfully");
+});
+
+const reorderNavbarCategories = asyncHandler(async (req, res) => {
+  const updatedNavbar = await reorderNavbarCategoriesService(
+    req.validatedData.body.items,
+    req.user._id
+  );
+  return sendResponse(res, 200, updatedNavbar, "Navbar order updated successfully");
+});
+
+const deleteCategory = asyncHandler(async (req, res) => {
+  await deleteCategoryService(req.validatedData.params.id);
+  return sendResponse(res, 200, null, "Category deleted successfully");
+});
+
+module.exports = {
+  createCategory,
+  getNavbarCategories,
+  getPublicCategories,
+  getAdminCategories,
+  updateCategory,
+  reorderNavbarCategories,
+  deleteCategory,
+};
