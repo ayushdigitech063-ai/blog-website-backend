@@ -10,23 +10,39 @@ const {
 } = require("../services/category.service");
 
 const createCategory = asyncHandler(async (req, res) => {
-  const category = await createCategoryService(req.validatedData.body, req.user._id);
-  const label = category.parentCategory ? "Subcategory" : "Category";
-  return sendResponse(res, 201, category, `${label} created successfully`);
+  const category = await createCategoryService(
+    req.validatedData.body,
+    req.user._id
+  );
+  return sendResponse(res, 201, category, "Category created successfully");
 });
 
 const getNavbarCategories = asyncHandler(async (req, res) => {
   const categories = await getNavbarCategoriesService();
-  return sendResponse(res, 200, categories, "Navbar categories fetched successfully");
+  return sendResponse(
+    res,
+    200,
+    categories,
+    "Navbar categories fetched successfully"
+  );
 });
 
 const getPublicCategories = asyncHandler(async (req, res) => {
-  const categories = await getAllCategoriesTreeService({ includeInactive: false });
-  return sendResponse(res, 200, categories, "All active categories fetched successfully");
+  const categories = await getAllCategoriesTreeService({
+    includeInactive: false,
+  });
+  return sendResponse(
+    res,
+    200,
+    categories,
+    "All active categories fetched successfully"
+  );
 });
 
 const getAdminCategories = asyncHandler(async (req, res) => {
-  const categories = await getAllCategoriesTreeService({ includeInactive: true });
+  const categories = await getAllCategoriesTreeService({
+    includeInactive: true,
+  });
   return sendResponse(res, 200, categories, "All categories fetched for admin");
 });
 
@@ -44,7 +60,12 @@ const reorderNavbarCategories = asyncHandler(async (req, res) => {
     req.validatedData.body.items,
     req.user._id
   );
-  return sendResponse(res, 200, updatedNavbar, "Navbar order updated successfully");
+  return sendResponse(
+    res,
+    200,
+    updatedNavbar,
+    "Navbar order updated successfully"
+  );
 });
 
 const deleteCategory = asyncHandler(async (req, res) => {

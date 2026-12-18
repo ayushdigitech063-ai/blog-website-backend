@@ -1,0 +1,350 @@
+const { Blog } = require("../models/Blog.model");
+const { User } = require("../models/User.model");
+const { Category } = require("../models/Category.model");
+const { ROLES } = require("../constants/roles");
+const { createApiError } = require("../utils/ApiError");
+const {
+  uploadBufferToCloudinary,
+  deleteFromCloudinary,
+} = require("../utils/cloudinary");
+const { generateUniqueSlug } = require("../utils/slugify");
+const { extractContentImages } = require("../utils/contentImage");
+const {
+  validateCategorySelections,
+  formatCategoriesInDoc,
+} = require("../utils/categoryHelper");
+
+const objectIdRegex = /^[0-9a-fA-F]{24}$/;
+
+const createBlogService = async (payload, file, currentUser) => {
+  const validatedCategories = await validateCategorySelections(
+    payload.categories
+  );
+
+  let featuredImage;
+  if (file) {
+    const uploaded = await uploadBufferToCloudinary(
+      file.buffer,
+      "blogs/featured"
+    );
+    featuredImage = {
+      url: uploaded.url,
+      publicId: uploaded.publicId,
+      altText: payload.featuredImageAlt || "",
+      sizeOption: payload.featuredImageSize || "original",
+    };
+  } else if (payload.featuredImageUrl) {
+    featuredImage = {
+      url: payload.featuredImageUrl,
+      publicId: null,
+      altText: payload.featuredImageAlt || "",
+      sizeOption: payload.featuredImageSize || "original",
+    };
+  } else {
+    throw createApiError(400, "Featured image file or URL is required");
+  }
+
+  const contentImages = extractContentImages(payload.content);
+  const rawSlugSource =
+    payload.slug ||
+    payload.seoTitle ||
+    payload.title ||
+    payload.shortDescription.split(" ").slice(0, 7).join(" ");
+  const slug = await generateUniqueSlug(Blog, rawSlugSource);
+
+  let authorType = "user";
+  let author = currentUser._id;
+
+  if (
+    [ROLES.SUPER_ADMIN, ROLES.ADMIN].includes(currentUser.role) &&
+    payload.authorId
+  ) {
+    const targetUser = await User.findOne({
+      _id: payload.authorId,
+      isDeleted: { $ne: true },
+    });
+    if (!targetUser) {
+      throw createApiError(404, "Selected author user not found");
+    }
+    author = targetUser._id;
+  }
+
+  const status = payload.status || "draft";
+
+  const blog = await Blog.create({
+    title: payload.title || payload.seoTitle || "",
+    slug,
+    categories: validatedCategories,
+    shortDescription: payload.shortDescription,
+    content: payload.content,
+    featuredImage,
+    contentImages,
+    seoTitle: payload.seoTitle || "",
+    focusKeyword: payload.focusKeyword || "",
+    metaDescription: payload.metaDescription || "",
+    faqs: payload.faqs || [],
+    authorType,
+    author,
+    source: "internal",
+    status,
+    publishedAt: status === "published" ? new Date() : null,
+    createdBy: currentUser._id,
+    updatedBy: currentUser._id,
+  });
+
+  const populated = await Blog.findById(blog._id)
+    .populate("categories.category", "name slug subCategories")
+    .populate("author", "name email role avatar bio socialLinks")
+    .populate("createdBy", "name email role");
+
+  return formatCategoriesInDoc(populated);
+};
+
+const listBlogsService = async (query = {}, currentUser = null) => {
+  const page = Math.max(1, Number(query.page) || 1);
+  const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
+  const skip = (page - 1) * limit;
+
+  const filter = { isDeleted: { $ne: true } };
+
+  if (!currentUser) {
+    filter.status = "published";
+  } else if (currentUser.role === ROLES.AUTHOR) {
+    filter.authorType = "user";
+    filter.author = currentUser._id;
+  }
+
+  if (query.status && currentUser) filter.status = query.status;
+
+  // Support both Category ObjectId and Slug
+  if (query.category) {
+    if (objectIdRegex.test(query.category)) {
+      filter["categories.category"] = query.category;
+    } else {
+      const cat = await Category.findOne({
+        slug: query.category.toLowerCase().trim(),
+        isActive: true,
+      })
+        .select("_id")
+        .lean();
+
+      if (!cat) {
+        return {
+          blogs: [],
+          pagination: { total: 0, page, limit, totalPages: 0 },
+        };
+      }
+      filter["categories.category"] = cat._id;
+    }
+  }
+
+  // Support both Subcategory ObjectId and Slug
+  if (query.subcategory) {
+    if (objectIdRegex.test(query.subcategory)) {
+      filter["categories.subcategories"] = query.subcategory;
+    } else {
+      const subSlug = query.subcategory.toLowerCase().trim();
+      const cat = await Category.findOne({
+        "subCategories.slug": subSlug,
+        isActive: true,
+      })
+        .select("subCategories")
+        .lean();
+
+      const matchedSub = cat?.subCategories?.find(
+        (sub) => sub.slug === subSlug && sub.isActive
+      );
+
+      if (!matchedSub) {
+        return {
+          blogs: [],
+          pagination: { total: 0, page, limit, totalPages: 0 },
+        };
+      }
+      filter["categories.subcategories"] = matchedSub._id;
+    }
+  }
+
+  if (query.authorId) {
+    filter.authorType = "user";
+    filter.author = query.authorId;
+  }
+
+  if (query.search) {
+    filter.$or = [
+      { title: { $regex: query.search, $options: "i" } },
+      { seoTitle: { $regex: query.search, $options: "i" } },
+      { shortDescription: { $regex: query.search, $options: "i" } },
+    ];
+  }
+
+  const [blogs, total] = await Promise.all([
+    Blog.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .populate("categories.category", "name slug subCategories")
+      .populate("author", "name email role avatar bio socialLinks")
+      .populate("createdBy", "name email role"),
+    Blog.countDocuments(filter),
+  ]);
+
+  return {
+    blogs: blogs.map(formatCategoriesInDoc),
+    pagination: {
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    },
+  };
+};
+
+const getBlogByIdOrSlugService = async (identifier) => {
+  const isObjectId = objectIdRegex.test(identifier);
+  const query = isObjectId ? { _id: identifier } : { slug: identifier };
+  query.isDeleted = { $ne: true };
+
+  const blog = await Blog.findOne(query)
+    .populate("categories.category", "name slug subCategories")
+    .populate("author", "name email role avatar bio socialLinks")
+    .populate("createdBy", "name email role")
+    .populate("updatedBy", "name email role");
+
+  if (!blog) {
+    throw createApiError(404, "Blog not found");
+  }
+  return formatCategoriesInDoc(blog);
+};
+
+const updateBlogService = async (blogId, updates = {}, file, currentUser) => {
+  const blog = await Blog.findOne({ _id: blogId, isDeleted: { $ne: true } });
+  if (!blog) {
+    throw createApiError(404, "Blog not found");
+  }
+
+  if (currentUser.role === ROLES.AUTHOR) {
+    const isOwner =
+      blog.authorType === "user" &&
+      blog.author &&
+      blog.author.toString() === currentUser._id.toString();
+    if (!isOwner) {
+      throw createApiError(403, "You can only update your own blogs");
+    }
+  }
+
+  if (updates.categories !== undefined) {
+    blog.categories = await validateCategorySelections(updates.categories);
+  }
+
+  if (file) {
+    const uploaded = await uploadBufferToCloudinary(
+      file.buffer,
+      "blogs/featured"
+    );
+    if (blog.featuredImage?.publicId) {
+      await deleteFromCloudinary(blog.featuredImage.publicId);
+    }
+    blog.featuredImage = {
+      url: uploaded.url,
+      publicId: uploaded.publicId,
+      altText: updates.featuredImageAlt ?? blog.featuredImage.altText,
+      sizeOption: updates.featuredImageSize ?? blog.featuredImage.sizeOption,
+    };
+  } else if (updates.featuredImageUrl) {
+    if (blog.featuredImage?.publicId) {
+      await deleteFromCloudinary(blog.featuredImage.publicId);
+    }
+    blog.featuredImage = {
+      url: updates.featuredImageUrl,
+      publicId: null,
+      altText: updates.featuredImageAlt ?? blog.featuredImage.altText,
+      sizeOption: updates.featuredImageSize ?? blog.featuredImage.sizeOption,
+    };
+  } else {
+    if (updates.featuredImageAlt !== undefined) {
+      blog.featuredImage.altText = updates.featuredImageAlt;
+    }
+    if (updates.featuredImageSize !== undefined) {
+      blog.featuredImage.sizeOption = updates.featuredImageSize;
+    }
+  }
+
+  if (updates.title !== undefined) blog.title = updates.title;
+  if (updates.shortDescription !== undefined) {
+    blog.shortDescription = updates.shortDescription;
+  }
+  if (updates.content !== undefined) {
+    blog.content = updates.content;
+    blog.contentImages = extractContentImages(updates.content);
+  }
+  if (updates.seoTitle !== undefined) blog.seoTitle = updates.seoTitle;
+  if (updates.focusKeyword !== undefined) {
+    blog.focusKeyword = updates.focusKeyword;
+  }
+  if (updates.metaDescription !== undefined) {
+    blog.metaDescription = updates.metaDescription;
+  }
+  if (updates.faqs !== undefined) blog.faqs = updates.faqs;
+
+  if (updates.slug) {
+    blog.slug = await generateUniqueSlug(Blog, updates.slug, blog._id);
+  }
+
+  if (updates.status) {
+    blog.status = updates.status;
+    if (updates.status === "published" && !blog.publishedAt) {
+      blog.publishedAt = new Date();
+    }
+  }
+
+  if ([ROLES.SUPER_ADMIN, ROLES.ADMIN].includes(currentUser.role)) {
+    if (updates.authorType === "guest") {
+      blog.authorType = "guest";
+      blog.author = null;
+    } else if (updates.authorId) {
+      const targetUser = await User.findOne({
+        _id: updates.authorId,
+        isDeleted: { $ne: true },
+      });
+      if (!targetUser) {
+        throw createApiError(404, "Selected author user not found");
+      }
+      blog.authorType = "user";
+      blog.author = targetUser._id;
+    }
+  }
+
+  blog.updatedBy = currentUser._id;
+  await blog.save();
+
+  const populated = await Blog.findById(blog._id)
+    .populate("categories.category", "name slug subCategories")
+    .populate("author", "name email role avatar bio socialLinks")
+    .populate("createdBy", "name email role")
+    .populate("updatedBy", "name email role");
+
+  return formatCategoriesInDoc(populated);
+};
+
+const softDeleteBlogService = async (blogId, currentUser) => {
+  const blog = await Blog.findOne({ _id: blogId, isDeleted: { $ne: true } });
+  if (!blog) {
+    throw createApiError(404, "Blog not found");
+  }
+
+  blog.isDeleted = true;
+  blog.deletedAt = new Date();
+  blog.updatedBy = currentUser._id;
+  await blog.save();
+
+  return blog;
+};
+
+module.exports = {
+  createBlogService,
+  listBlogsService,
+  getBlogByIdOrSlugService,
+  updateBlogService,
+  softDeleteBlogService,
+};

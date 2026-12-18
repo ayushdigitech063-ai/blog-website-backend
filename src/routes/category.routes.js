@@ -31,7 +31,7 @@ router.get(
 
 // Super Admin Exclusive Write Routes
 router.post(
-  "/",
+  "/create",
   authorizeRoles(ROLES.SUPER_ADMIN),
   validate(createCategorySchema),
   createCategory
@@ -45,14 +45,14 @@ router.patch(
 );
 
 router.patch(
-  "/:id",
+  "/update/:id",
   authorizeRoles(ROLES.SUPER_ADMIN),
   validate(updateCategorySchema),
   updateCategory
 );
 
 router.delete(
-  "/:id",
+  "/delete/:id",
   authorizeRoles(ROLES.SUPER_ADMIN),
   validate(categoryIdParamSchema),
   deleteCategory
