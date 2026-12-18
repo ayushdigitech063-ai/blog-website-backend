@@ -1,7 +1,7 @@
 const express = require("express");
 const {
   loginAuthor,
-  refreshToken,
+  refreshAuthorToken,
   getCurrentAdmin,
   logoutAdmin,
 } = require("../controllers/adminAuth.controller");
@@ -17,7 +17,11 @@ const { ROLES } = require("../constants/roles");
 const router = express.Router();
 
 router.post("/login", validate(adminLoginSchema), loginAuthor);
-router.post("/refresh-token", validate(refreshTokenSchema), refreshToken);
+router.post(
+  "/refresh-token",
+  validate(refreshTokenSchema),
+  refreshAuthorToken
+);
 router.get("/me", protect, authorizeRoles(ROLES.AUTHOR), getCurrentAdmin);
 router.post("/logout", protect, authorizeRoles(ROLES.AUTHOR), logoutAdmin);
 
