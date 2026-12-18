@@ -1,6 +1,37 @@
 const mongoose = require("mongoose");
 const { createSlug } = require("../utils/slugify");
 
+const subCategorySchema = new mongoose.Schema(
+  {
+    name: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    slug: {
+      type: String,
+      lowercase: true,
+      trim: true,
+    },
+    description: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
+  },
+  { timestamps: true }
+);
+
+subCategorySchema.pre("validate", function () {
+  if (this.isModified("name") && this.name) {
+    this.slug = createSlug(this.name);
+  }
+});
+
 const categorySchema = new mongoose.Schema(
   {
     name: {
@@ -19,17 +50,9 @@ const categorySchema = new mongoose.Schema(
       trim: true,
       default: "",
     },
-    icon: {
-      type: String,
-      trim: true,
-      default: "",
-    },
-    // null = Main Category | ObjectId = Subcategory
-    parentCategory: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Category",
-      default: null,
-      index: true,
+    subCategories: {
+      type: [subCategorySchema],
+      default: [],
     },
     showInNavbar: {
       type: Boolean,
@@ -60,26 +83,13 @@ const categorySchema = new mongoose.Schema(
       default: null,
     },
   },
-  {
-    timestamps: true,
-    toJSON: { virtuals: true },
-    toObject: { virtuals: true },
-  }
+  { timestamps: true }
 );
 
-// Virtual populate: Main category fetch karte waqt uski subcategories auto-attach karne ke liye
-categorySchema.virtual("subcategories", {
-  ref: "Category",
-  localField: "_id",
-  foreignField: "parentCategory",
-});
-
-// Async pre-validate hook (Mongoose 8+ compatible, no `next` callback)
-categorySchema.pre("validate", async function () {
+categorySchema.pre("validate", function () {
   if (this.isModified("name") && this.name) {
     this.slug = createSlug(this.name);
   }
-  // Agar showInNavbar false hai, to navbarOrder automatically null kar do
   if (!this.showInNavbar) {
     this.navbarOrder = null;
   }

@@ -1,14 +1,26 @@
 const { Category } = require("../models/Category.model");
 const { createApiError } = require("../utils/ApiError");
+const { createSlug } = require("../utils/slugify");
 
 const MAX_NAVBAR_CATEGORIES = 7;
 
-// Helper: Normalize navbar orders cleanly to 1..N without gaps
+const normalizeSubCategories = (subCategories = []) => {
+  return subCategories.map((sub) => {
+    const obj = typeof sub === "string" ? { name: sub } : sub;
+    return {
+      name: obj.name.trim(),
+      slug: createSlug(obj.name),
+      description: obj.description || "",
+      isActive: obj.isActive !== undefined ? obj.isActive : true,
+    };
+  });
+};
+
 const normalizeNavbarOrders = async () => {
-  const navbarCats = await Category.find({
-    parentCategory: null,
-    showInNavbar: true,
-  }).sort({ navbarOrder: 1, updatedAt: 1 });
+  const navbarCats = await Category.find({ showInNavbar: true }).sort({
+    navbarOrder: 1,
+    updatedAt: 1,
+  });
 
   for (let i = 0; i < navbarCats.length; i++) {
     const expectedOrder = i + 1;
@@ -22,45 +34,17 @@ const normalizeNavbarOrders = async () => {
 const createCategoryService = async (payload, superAdminId) => {
   const {
     name,
-    description,
-    icon,
-    parentCategory,
-    subcategories = [],
+    description = "",
+    subCategories = [],
     showInNavbar = false,
     navbarOrder,
     seoMeta,
   } = payload;
 
-  const parentId = parentCategory || null;
-
-  // Case A: Single subcategory under an existing Main Category
-  if (parentId) {
-    const parentDoc = await Category.findById(parentId);
-    if (!parentDoc) {
-      throw createApiError(404, "Parent category not found");
-    }
-    if (parentDoc.parentCategory !== null) {
-      throw createApiError(400, "Cannot create a subcategory inside another subcategory");
-    }
-
-    return Category.create({
-      name,
-      description,
-      icon,
-      parentCategory: parentId,
-      showInNavbar: false,
-      navbarOrder: null,
-      seoMeta,
-      createdBy: superAdminId,
-    });
-  }
-
-  // Case B: Main Category
   let assignedOrder = null;
 
   if (showInNavbar) {
     const currentNavbarCount = await Category.countDocuments({
-      parentCategory: null,
       showInNavbar: true,
     });
 
@@ -71,28 +55,22 @@ const createCategoryService = async (payload, superAdminId) => {
       );
     }
 
-    // If order is provided (e.g. 3), shift existing >= 3 down by +1; otherwise append at end
     const targetOrder = navbarOrder
       ? Math.min(navbarOrder, currentNavbarCount + 1)
       : currentNavbarCount + 1;
 
     await Category.updateMany(
-      {
-        parentCategory: null,
-        showInNavbar: true,
-        navbarOrder: { $gte: targetOrder },
-      },
+      { showInNavbar: true, navbarOrder: { $gte: targetOrder } },
       { $inc: { navbarOrder: 1 } }
     );
 
     assignedOrder = targetOrder;
   }
 
-  const mainCategory = await Category.create({
+  const category = await Category.create({
     name,
     description,
-    icon,
-    parentCategory: null,
+    subCategories: normalizeSubCategories(subCategories),
     showInNavbar,
     navbarOrder: assignedOrder,
     seoMeta,
@@ -103,25 +81,7 @@ const createCategoryService = async (payload, superAdminId) => {
     await normalizeNavbarOrders();
   }
 
-  let createdSubcategories = [];
-  if (subcategories.length > 0) {
-    const subDocs = subcategories.map((sub) => {
-      const subObj = typeof sub === "string" ? { name: sub } : sub;
-      return {
-        name: subObj.name,
-        description: subObj.description || "",
-        icon: subObj.icon || "",
-        parentCategory: mainCategory._id,
-        showInNavbar: false,
-        navbarOrder: null,
-        createdBy: superAdminId,
-      };
-    });
-    createdSubcategories = await Category.create(subDocs);
-  }
-
-  const freshMain = await Category.findById(mainCategory._id).lean();
-  return { ...freshMain, subcategories: createdSubcategories };
+  return Category.findById(category._id).lean();
 };
 
 const updateCategoryService = async (categoryId, updateData, superAdminId) => {
@@ -133,108 +93,94 @@ const updateCategoryService = async (categoryId, updateData, superAdminId) => {
   const wasInNavbar = category.showInNavbar;
   const oldOrder = category.navbarOrder;
   const willBeInNavbar =
-    updateData.showInNavbar !== undefined ? updateData.showInNavbar : wasInNavbar;
+    updateData.showInNavbar !== undefined
+      ? updateData.showInNavbar
+      : wasInNavbar;
 
-  if (category.parentCategory !== null && willBeInNavbar) {
-    throw createApiError(400, "Subcategories cannot be shown in the main navbar");
-  }
+  if (wasInNavbar && !willBeInNavbar) {
+    category.showInNavbar = false;
+    category.navbarOrder = null;
+    await category.save();
+    await normalizeNavbarOrders();
+  } else if (!wasInNavbar && willBeInNavbar) {
+    const currentNavbarCount = await Category.countDocuments({
+      showInNavbar: true,
+    });
 
-  // Handle Navbar Visibility & Order Changes for Main Categories
-  if (category.parentCategory === null) {
-    // Scenario 1: Turning OFF showInNavbar (true -> false)
-    if (wasInNavbar && !willBeInNavbar) {
-      category.showInNavbar = false;
-      category.navbarOrder = null;
-      await category.save();
-      await normalizeNavbarOrders(); // Shifts remaining categories up so no gap remains
-    }
-
-    // Scenario 2: Turning ON showInNavbar (false -> true)
-    else if (!wasInNavbar && willBeInNavbar) {
-      const currentNavbarCount = await Category.countDocuments({
-        parentCategory: null,
-        showInNavbar: true,
-      });
-
-      if (currentNavbarCount >= MAX_NAVBAR_CATEGORIES) {
-        throw createApiError(
-          400,
-          `Navbar already has ${MAX_NAVBAR_CATEGORIES} categories. Set 'showInNavbar: false' on one category first.`
-        );
-      }
-
-      const targetOrder = updateData.navbarOrder
-        ? Math.min(updateData.navbarOrder, currentNavbarCount + 1)
-        : currentNavbarCount + 1;
-
-      await Category.updateMany(
-        {
-          parentCategory: null,
-          showInNavbar: true,
-          navbarOrder: { $gte: targetOrder },
-        },
-        { $inc: { navbarOrder: 1 } }
+    if (currentNavbarCount >= MAX_NAVBAR_CATEGORIES) {
+      throw createApiError(
+        400,
+        `Navbar already has ${MAX_NAVBAR_CATEGORIES} categories. Set 'showInNavbar: false' on one category first.`
       );
-
-      category.showInNavbar = true;
-      category.navbarOrder = targetOrder;
-      await category.save();
-      await normalizeNavbarOrders();
     }
 
-    // Scenario 3: Already in Navbar (true -> true) and changing navbarOrder (e.g. 4 -> 5 swaps 5 -> 4)
-    else if (
-      wasInNavbar &&
-      willBeInNavbar &&
-      updateData.navbarOrder !== undefined &&
-      updateData.navbarOrder !== oldOrder
-    ) {
-      const newOrder = updateData.navbarOrder;
+    const targetOrder = updateData.navbarOrder
+      ? Math.min(updateData.navbarOrder, currentNavbarCount + 1)
+      : currentNavbarCount + 1;
 
-      const occupantCategory = await Category.findOne({
-        _id: { $ne: category._id },
-        parentCategory: null,
-        showInNavbar: true,
-        navbarOrder: newOrder,
-      });
+    await Category.updateMany(
+      { showInNavbar: true, navbarOrder: { $gte: targetOrder } },
+      { $inc: { navbarOrder: 1 } }
+    );
 
-      if (occupantCategory && oldOrder) {
-        // Direct swap: e.g., 4 becomes 5, and 5 becomes 4
-        occupantCategory.navbarOrder = oldOrder;
-        await occupantCategory.save();
-      }
+    category.showInNavbar = true;
+    category.navbarOrder = targetOrder;
+    await category.save();
+    await normalizeNavbarOrders();
+  } else if (
+    wasInNavbar &&
+    willBeInNavbar &&
+    updateData.navbarOrder !== undefined &&
+    updateData.navbarOrder !== oldOrder
+  ) {
+    const newOrder = updateData.navbarOrder;
+    const occupantCategory = await Category.findOne({
+      _id: { $ne: category._id },
+      showInNavbar: true,
+      navbarOrder: newOrder,
+    });
 
-      category.navbarOrder = newOrder;
-      await category.save();
-      await normalizeNavbarOrders();
+    if (occupantCategory && oldOrder) {
+      occupantCategory.navbarOrder = oldOrder;
+      await occupantCategory.save();
     }
+
+    category.navbarOrder = newOrder;
+    await category.save();
+    await normalizeNavbarOrders();
   }
 
-  // Update remaining standard fields
   if (updateData.name !== undefined) category.name = updateData.name;
-  if (updateData.description !== undefined) category.description = updateData.description;
-  if (updateData.icon !== undefined) category.icon = updateData.icon;
-  if (updateData.isActive !== undefined) category.isActive = updateData.isActive;
+  if (updateData.description !== undefined) {
+    category.description = updateData.description;
+  }
+  if (updateData.subCategories !== undefined) {
+    category.subCategories = normalizeSubCategories(updateData.subCategories);
+  }
+  if (updateData.isActive !== undefined) {
+    category.isActive = updateData.isActive;
+  }
   if (updateData.seoMeta !== undefined) {
-    category.seoMeta = { ...category.seoMeta, ...updateData.seoMeta };
+    if (updateData.seoMeta.metaTitle !== undefined) {
+      category.seoMeta.metaTitle = updateData.seoMeta.metaTitle;
+    }
+    if (updateData.seoMeta.metaDescription !== undefined) {
+      category.seoMeta.metaDescription = updateData.seoMeta.metaDescription;
+    }
   }
 
   category.updatedBy = superAdminId;
   await category.save();
 
-  return Category.findById(category._id).populate("subcategories").lean();
+  return Category.findById(category._id).lean();
 };
 
-// Bulk Reorder Endpoint Service (e.g., drag-and-drop all 7 navbar items at once)
 const reorderNavbarCategoriesService = async (items, superAdminId) => {
   const ids = items.map((item) => item.id);
-  const existingCategories = await Category.find({
-    _id: { $in: ids },
-    parentCategory: null,
-  });
+  const existingCategories = await Category.find({ _id: { $in: ids } });
 
   if (existingCategories.length !== items.length) {
-    throw createApiError(400, "One or more category IDs are invalid or are subcategories");
+    throw createApiError(400, "One or more category IDs are invalid");
   }
 
   const bulkOps = items.map((item) => ({
@@ -257,51 +203,41 @@ const reorderNavbarCategoriesService = async (items, superAdminId) => {
 };
 
 const getNavbarCategoriesService = async () => {
-  return Category.find({
-    parentCategory: null,
+  const categories = await Category.find({
     showInNavbar: true,
     isActive: true,
   })
-    .select("name slug icon navbarOrder")
+    .select("name slug navbarOrder subCategories")
     .sort({ navbarOrder: 1 })
     .limit(MAX_NAVBAR_CATEGORIES)
-    .populate({
-      path: "subcategories",
-      match: { isActive: true },
-      select: "name slug icon",
-      options: { sort: { name: 1 } },
-    })
     .lean();
+
+  return categories.map((cat) => ({
+    ...cat,
+    subCategories: (cat.subCategories || [])
+      .filter((sub) => sub.isActive)
+      .map(({ _id, name, slug }) => ({ _id, name, slug })),
+  }));
 };
 
-const getAllCategoriesTreeService = async ({ includeInactive = false }) => {
-  const filter = { parentCategory: null };
-  if (!includeInactive) filter.isActive = true;
-
-  const subFilter = includeInactive ? {} : { isActive: true };
-
-  return Category.find(filter)
+const getAllCategoriesTreeService = async ({ includeInactive = false } = {}) => {
+  const filter = includeInactive ? {} : { isActive: true };
+  const categories = await Category.find(filter)
     .sort({ showInNavbar: -1, navbarOrder: 1, createdAt: 1 })
-    .populate({
-      path: "subcategories",
-      match: subFilter,
-      options: { sort: { createdAt: 1 } },
-    })
     .lean();
+
+  if (includeInactive) return categories;
+
+  return categories.map((cat) => ({
+    ...cat,
+    subCategories: (cat.subCategories || []).filter((sub) => sub.isActive),
+  }));
 };
 
 const deleteCategoryService = async (categoryId) => {
   const category = await Category.findById(categoryId);
   if (!category) {
     throw createApiError(404, "Category not found");
-  }
-
-  const subCount = await Category.countDocuments({ parentCategory: categoryId });
-  if (subCount > 0) {
-    throw createApiError(
-      400,
-      `Cannot delete category because it has ${subCount} subcategories. Delete them first.`
-    );
   }
 
   const wasInNavbar = category.showInNavbar;

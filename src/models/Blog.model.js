@@ -1,0 +1,166 @@
+const mongoose = require("mongoose");
+
+const faqSchema = new mongoose.Schema(
+  {
+    question: { type: String, trim: true, required: true },
+    answer: { type: String, trim: true, required: true },
+  },
+  { _id: false }
+);
+
+const categoryItemSchema = new mongoose.Schema(
+  {
+    category: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Category",
+      required: true,
+    },
+    subcategories: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+      },
+    ],
+  },
+  { _id: false }
+);
+
+const blogSchema = new mongoose.Schema(
+  {
+    title: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    slug: {
+      type: String,
+      required: true,
+      unique: true,
+      lowercase: true,
+      trim: true,
+      index: true,
+    },
+    categories: {
+      type: [categoryItemSchema],
+      required: true,
+      validate: {
+        validator: (arr) => Array.isArray(arr) && arr.length > 0,
+        message: "At least one category is required",
+      },
+    },
+    shortDescription: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    content: {
+      type: String,
+      required: true,
+    },
+
+    // Media
+    featuredImage: {
+      url: { type: String, required: true, trim: true },
+      publicId: { type: String, default: null },
+      altText: { type: String, trim: true, default: "" },
+      sizeOption: { type: String, trim: true, default: "original" },
+    },
+    contentImages: {
+      type: [String],
+      default: [],
+    },
+
+    // SEO Details
+    seoTitle: {
+      type: String,
+      trim: true,
+      maxlength: 70,
+      default: "",
+    },
+    focusKeyword: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    metaDescription: {
+      type: String,
+      trim: true,
+      maxlength: 160,
+      default: "",
+    },
+
+    // FAQs
+    faqs: {
+      type: [faqSchema],
+      default: [],
+    },
+
+    // Author Assignment
+    authorType: {
+      type: String,
+      enum: ["user", "guest"],
+      default: "user",
+      index: true,
+    },
+    author: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+      index: true,
+    },
+    guestAuthor: {
+      name: { type: String, trim: true, default: "" },
+      email: { type: String, lowercase: true, trim: true, default: "" },
+      phone: { type: String, trim: true, default: "" },
+    },
+
+    // Source Tracking
+    source: {
+      type: String,
+      enum: ["internal", "guest"],
+      default: "internal",
+    },
+    guestEnquiryId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "GuestBlogEnquiry",
+      default: null,
+    },
+
+    // Publishing Status
+    status: {
+      type: String,
+      enum: ["draft", "published"],
+      default: "draft",
+      index: true,
+    },
+    publishedAt: {
+      type: Date,
+      default: null,
+    },
+
+    // Soft Delete & Audit
+    isDeleted: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    deletedAt: {
+      type: Date,
+      default: null,
+    },
+    createdBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    updatedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+  },
+  { timestamps: true }
+);
+
+const Blog = mongoose.model("Blog", blogSchema);
+
+module.exports = { Blog };

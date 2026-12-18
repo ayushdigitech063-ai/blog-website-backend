@@ -4,6 +4,9 @@ const adminAuthRoutes = require("./adminAuth.routes");
 const authorAuthRoutes = require("./authorAuth.routes");
 const categoryRoutes = require("./category.routes");
 const userRoutes = require("./user.routes");
+const uploadRoutes = require("./upload.routes");
+const guestBlogRoutes = require("./guestBlog.routes");
+const blogRoutes = require("./blog.routes");
 const { sendResponse } = require("../utils/ApiResponse");
 
 const router = express.Router();
@@ -26,5 +29,10 @@ router.use("/admin/auth", adminAuthRoutes);
 router.use("/author/auth", authorAuthRoutes);
 router.use("/admin/categories", categoryRoutes);
 router.use("/admin/users", userRoutes);
+
+// New Blog & Media routes
+router.use("/upload", uploadRoutes);
+router.use("/guest-blogs", guestBlogRoutes);
+router.use("/blogs", blogRoutes);
 
 module.exports = router;
