@@ -1,10 +1,14 @@
 const { asyncHandler } = require("../utils/asyncHandler");
 const { sendResponse } = require("../utils/ApiResponse");
-const { ROLE_COOKIE_MAP } = require("../constants/roles");
+const { createApiError } = require("../utils/ApiError");
+const { ROLES, ROLE_COOKIE_MAP } = require("../constants/roles");
 const {
   loginAdminService,
   loginAuthorService,
-  refreshAdminTokenService,
+  refreshSuperAdminTokenService,
+  refreshAdminOnlyTokenService,
+  refreshSeoManagerTokenService,
+  refreshAuthorTokenService,
   logoutAdminService,
 } = require("../services/adminAuth.service");
 
@@ -17,14 +21,11 @@ const getBaseCookieOptions = () => ({
   path: "/",
 });
 
-const extractRefreshTokenFromCookies = (cookies = {}) => {
-  for (const roleKey of Object.keys(ROLE_COOKIE_MAP)) {
-    const cookieName = ROLE_COOKIE_MAP[roleKey].refresh;
-    if (cookies[cookieName]) {
-      return cookies[cookieName];
-    }
-  }
-  return null;
+// SIRF usi role ki refresh cookie uthao jiske route se request aayi hai
+const extractRefreshTokenByRole = (cookies = {}, expectedRole) => {
+  const cookieNames = ROLE_COOKIE_MAP[expectedRole];
+  if (!cookieNames) return null;
+  return cookies[cookieNames.refresh] || null;
 };
 
 const setRoleAuthCookies = (res, role, accessToken, refreshToken) => {
@@ -65,7 +66,7 @@ const loginAdmin = asyncHandler(async (req, res) => {
     res,
     200,
     { user, accessToken, refreshToken },
-    "Logged in successfully"
+    "Login successful"
   );
 });
 
@@ -83,33 +84,63 @@ const loginAuthor = asyncHandler(async (req, res) => {
     res,
     200,
     { user, accessToken, refreshToken },
-    "Author logged in successfully"
+    "Login successful"
   );
 });
 
-const refreshToken = asyncHandler(async (req, res) => {
-  const incomingToken =
-    extractRefreshTokenFromCookies(req.cookies) ||
-    req.validatedData?.body?.refreshToken;
+const createRefreshHandler = (expectedRole, refreshServiceFn) =>
+  asyncHandler(async (req, res) => {
+    const incomingToken =
+      extractRefreshTokenByRole(req.cookies, expectedRole) ||
+      req.validatedData?.body?.refreshToken;
 
-  const {
-    role,
-    accessToken,
-    refreshToken: newRefreshToken,
-  } = await refreshAdminTokenService(incomingToken);
+    if (!incomingToken) {
+      throw createApiError(401, "Session expired. Please log in again.");
+    }
 
-  setRoleAuthCookies(res, role, accessToken, newRefreshToken);
+    const {
+      role,
+      accessToken,
+      refreshToken: newRefreshToken,
+    } = await refreshServiceFn(incomingToken);
 
+    setRoleAuthCookies(res, role, accessToken, newRefreshToken);
+
+    return sendResponse(
+      res,
+      200,
+      { role, accessToken, refreshToken: newRefreshToken },
+      "Access token refreshed successfully"
+    );
+  });
+
+const refreshSuperAdminToken = createRefreshHandler(
+  ROLES.SUPER_ADMIN,
+  refreshSuperAdminTokenService
+);
+
+const refreshAdminOnlyToken = createRefreshHandler(
+  ROLES.ADMIN,
+  refreshAdminOnlyTokenService
+);
+
+const refreshSeoManagerToken = createRefreshHandler(
+  ROLES.SEO_MANAGER,
+  refreshSeoManagerTokenService
+);
+
+const refreshAuthorToken = createRefreshHandler(
+  ROLES.AUTHOR,
+  refreshAuthorTokenService
+);
+
+const getCurrentAdmin = asyncHandler(async (req, res) => {
   return sendResponse(
     res,
     200,
-    { accessToken, refreshToken: newRefreshToken },
-    "Access token refreshed successfully"
+    { user: req.user },
+    "Profile fetched successfully"
   );
-});
-
-const getCurrentAdmin = asyncHandler(async (req, res) => {
-  return sendResponse(res, 200, { user: req.user }, "Profile fetched successfully");
 });
 
 const logoutAdmin = asyncHandler(async (req, res) => {
@@ -122,7 +153,10 @@ const logoutAdmin = asyncHandler(async (req, res) => {
 module.exports = {
   loginAdmin,
   loginAuthor,
-  refreshToken,
+  refreshSuperAdminToken,
+  refreshAdminOnlyToken,
+  refreshSeoManagerToken,
+  refreshAuthorToken,
   getCurrentAdmin,
   logoutAdmin,
 };

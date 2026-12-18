@@ -13,30 +13,42 @@ const hashToken = (token) => {
 };
 
 const loginUserService = async ({ email, password, role }, allowedRoles) => {
-  // 1. Check ki portal is role ko allow karta hai ya nahi
   if (!role || !allowedRoles.includes(role)) {
-    throw createApiError(401, "Invalid email, password, or role");
+    throw createApiError(
+      401,
+      "Invalid credentials. Please check your details and try again."
+    );
   }
 
-  // 2. DB mein email aur role dono ek saath match karo
   const user = await User.findOne({ email, role }).select("+password");
 
-  // Generic 401 — koi hint mat do ki email sahi thi ya role
   if (!user) {
-    throw createApiError(401, "Invalid email, password, or role");
+    throw createApiError(
+      401,
+      "Invalid credentials. Please check your details and try again."
+    );
   }
 
   if (user.isDeleted) {
-    throw createApiError(403, "This account has been deleted");
+    throw createApiError(
+      403,
+      "Your account is currently unavailable. Please contact support."
+    );
   }
 
   if (!user.isActive) {
-    throw createApiError(403, "Your account has been deactivated. Contact admin.");
+    throw createApiError(
+      403,
+      "Your account is currently unavailable. Please contact support."
+    );
   }
 
   const isPasswordMatch = await user.comparePassword(password);
   if (!isPasswordMatch) {
-    throw createApiError(401, "Invalid email, password, or role");
+    throw createApiError(
+      401,
+      "Invalid credentials. Please check your details and try again."
+    );
   }
 
   const accessToken = generateAccessToken({
@@ -71,20 +83,28 @@ const loginAdminService = (credentials) =>
 const loginAuthorService = (credentials) =>
   loginUserService(credentials, [ROLES.AUTHOR]);
 
-const refreshUserTokenService = async (incomingRefreshToken) => {
+const refreshUserTokenService = async (incomingRefreshToken, expectedRole) => {
   if (!incomingRefreshToken) {
-    throw createApiError(401, "Refresh token missing");
+    throw createApiError(401, "Session expired. Please log in again.");
   }
 
   let decoded;
   try {
     decoded = verifyRefreshToken(incomingRefreshToken);
   } catch (err) {
-    throw createApiError(401, "Invalid or expired refresh token. Please log in again.");
+    throw createApiError(
+      401,
+      "Invalid or expired refresh token. Please log in again."
+    );
   }
 
   if (decoded.type && decoded.type !== "refresh") {
     throw createApiError(401, "Invalid token type for refresh");
+  }
+
+  // Strict role isolation check
+  if (expectedRole && decoded.role !== expectedRole) {
+    throw createApiError(401, "Session role mismatch. Please log in again.");
   }
 
   const user = await User.findById(decoded.id).select("+refreshToken");
@@ -129,6 +149,19 @@ const refreshUserTokenService = async (incomingRefreshToken) => {
   };
 };
 
+// Role-specific refresh services
+const refreshSuperAdminTokenService = (token) =>
+  refreshUserTokenService(token, ROLES.SUPER_ADMIN);
+
+const refreshAdminOnlyTokenService = (token) =>
+  refreshUserTokenService(token, ROLES.ADMIN);
+
+const refreshSeoManagerTokenService = (token) =>
+  refreshUserTokenService(token, ROLES.SEO_MANAGER);
+
+const refreshAuthorTokenService = (token) =>
+  refreshUserTokenService(token, ROLES.AUTHOR);
+
 const logoutUserService = async (userId) => {
   await User.findByIdAndUpdate(userId, { refreshToken: null });
 };
@@ -136,6 +169,9 @@ const logoutUserService = async (userId) => {
 module.exports = {
   loginAdminService,
   loginAuthorService,
-  refreshAdminTokenService: refreshUserTokenService,
+  refreshSuperAdminTokenService,
+  refreshAdminOnlyTokenService,
+  refreshSeoManagerTokenService,
+  refreshAuthorTokenService,
   logoutAdminService: logoutUserService,
 };

@@ -1,7 +1,9 @@
 const express = require("express");
 const {
   loginAdmin,
-  refreshToken,
+  refreshSuperAdminToken,
+  refreshAdminOnlyToken,
+  refreshSeoManagerToken,
   getCurrentAdmin,
   logoutAdmin,
 } = require("../controllers/adminAuth.controller");
@@ -19,7 +21,24 @@ const router = express.Router();
 const internalRoles = [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SEO_MANAGER];
 
 router.post("/login", validate(adminLoginSchema), loginAdmin);
-router.post("/refresh-token", validate(refreshTokenSchema), refreshToken);
+
+// Role-isolated refresh token endpoints
+router.post(
+  "/super-admin/refresh-token",
+  validate(refreshTokenSchema),
+  refreshSuperAdminToken
+);
+router.post(
+  "/admin/refresh-token",
+  validate(refreshTokenSchema),
+  refreshAdminOnlyToken
+);
+router.post(
+  "/seo-manager/refresh-token",
+  validate(refreshTokenSchema),
+  refreshSeoManagerToken
+);
+
 router.get("/me", protect, authorizeRoles(...internalRoles), getCurrentAdmin);
 router.post("/logout", protect, authorizeRoles(...internalRoles), logoutAdmin);
 
