@@ -2,11 +2,23 @@ const { z } = require("zod");
 
 const objectIdRegex = /^[0-9a-fA-F]{24}$/;
 
+const seoMetaSchema = z.object({
+  metaTitle: z.string().trim().max(70, "Meta title cannot exceed 70 characters").optional().default(""),
+  metaDescription: z
+    .string()
+    .trim()
+    .max(160, "Meta description cannot exceed 160 characters")
+    .optional()
+    .default(""),
+});
+
 const subCategoryItemSchema = z.union([
   z.string().min(2, "Subcategory name must be at least 2 characters").max(60).trim(),
   z.object({
+    _id: z.string().regex(objectIdRegex, "Invalid subcategory ID").optional(),
     name: z.string().min(2, "Subcategory name must be at least 2 characters").max(60).trim(),
     description: z.string().max(300).optional().default(""),
+    seoMeta: seoMetaSchema.optional().default({}),
     isActive: z.boolean().optional().default(true),
   }),
 ]);
@@ -28,13 +40,7 @@ const createCategorySchema = z.object({
       .max(7, "Navbar order cannot exceed 7")
       .nullable()
       .optional(),
-    seoMeta: z
-      .object({
-        metaTitle: z.string().max(70).optional().default(""),
-        metaDescription: z.string().max(160).optional().default(""),
-      })
-      .optional()
-      .default({}),
+    seoMeta: seoMetaSchema.optional().default({}),
   }),
 });
 
@@ -57,8 +63,8 @@ const updateCategorySchema = z.object({
         .optional(),
       seoMeta: z
         .object({
-          metaTitle: z.string().max(70).optional(),
-          metaDescription: z.string().max(160).optional(),
+          metaTitle: z.string().trim().max(70).optional(),
+          metaDescription: z.string().trim().max(160).optional(),
         })
         .optional(),
       isActive: z.boolean().optional(),
@@ -66,6 +72,25 @@ const updateCategorySchema = z.object({
     .refine((data) => Object.keys(data).length > 0, {
       message: "At least one field must be provided for update",
     }),
+});
+
+const toggleCategoryStatusSchema = z.object({
+  params: z.object({
+    id: z.string().regex(objectIdRegex, "Invalid category ID"),
+  }),
+  body: z.object({
+    isActive: z.boolean({ required_error: "isActive must be true or false" }),
+  }),
+});
+
+const toggleSubCategoryStatusSchema = z.object({
+  params: z.object({
+    id: z.string().regex(objectIdRegex, "Invalid category ID"),
+    subId: z.string().regex(objectIdRegex, "Invalid subcategory ID"),
+  }),
+  body: z.object({
+    isActive: z.boolean({ required_error: "isActive must be true or false" }),
+  }),
 });
 
 const reorderNavbarSchema = z.object({
@@ -107,6 +132,8 @@ const categoryIdParamSchema = z.object({
 module.exports = {
   createCategorySchema,
   updateCategorySchema,
+  toggleCategoryStatusSchema,
+  toggleSubCategoryStatusSchema,
   reorderNavbarSchema,
   categoryIdParamSchema,
 };

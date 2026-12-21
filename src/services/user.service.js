@@ -1,10 +1,22 @@
 const { User } = require("../models/User.model");
 const { createApiError } = require("../utils/ApiError");
 const { ROLES } = require("../constants/roles");
+const {
+  uploadBufferToCloudinary,
+  deleteFromCloudinary,
+} = require("../utils/cloudinary");
 
 const ADMIN_MANAGED_ROLES = [ROLES.SEO_MANAGER, ROLES.AUTHOR];
 
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const extractCloudinaryPublicId = (url) => {
+  if (!url || typeof url !== "string" || !url.includes("res.cloudinary.com")) {
+    return null;
+  }
+  const match = url.match(/\/upload\/(?:v\d+\/)?([^\.]+)/);
+  return match ? match[1] : null;
+};
 
 const assertCanManageTargetRole = (actorRole, targetRole, actionLabel) => {
   if (targetRole === ROLES.SUPER_ADMIN) {
@@ -18,23 +30,52 @@ const assertCanManageTargetRole = (actorRole, targetRole, actionLabel) => {
   }
 };
 
-const createUserService = async (payload, actor) => {
+// -------------------- INTERNAL USERS --------------------
+
+const createUserService = async (payload, file, actor) => {
+  if (payload.role === ROLES.AUTHOR) {
+    throw createApiError(
+      400,
+      "Use /api/v1/users/authors/create or approve an author enquiry to create authors"
+    );
+  }
+
   assertCanManageTargetRole(actor.role, payload.role, "create");
 
-  const existingUser = await User.findOne({ email: payload.email });
+  const existingUser = await User.findOne({ email: payload.email }).select("_id");
   if (existingUser) {
     throw createApiError(409, "A user with this email already exists");
   }
 
-  const newUser = await User.create({
-    ...payload,
-    createdBy: actor._id,
-  });
+  let avatarUrl = payload.avatar || "";
+  let uploadedPublicId = null;
 
-  const userObj = newUser.toObject();
-  delete userObj.password;
-  delete userObj.refreshToken;
-  return userObj;
+  if (file) {
+    const uploaded = await uploadBufferToCloudinary(
+      file.buffer,
+      "users/avatars"
+    );
+    uploadedPublicId = uploaded.publicId;
+    avatarUrl = uploaded.url;
+  }
+
+  try {
+    const newUser = await User.create({
+      ...payload,
+      avatar: avatarUrl,
+      createdBy: actor._id,
+    });
+
+    const userObj = newUser.toObject();
+    delete userObj.password;
+    delete userObj.refreshToken;
+    return userObj;
+  } catch (error) {
+    if (uploadedPublicId) {
+      await deleteFromCloudinary(uploadedPublicId).catch(() => {});
+    }
+    throw error;
+  }
 };
 
 const listUsersService = async (query, actor) => {
@@ -43,16 +84,17 @@ const listUsersService = async (query, actor) => {
 
   if (actor.role === ROLES.ADMIN) {
     if (role && !ADMIN_MANAGED_ROLES.includes(role)) {
-      throw createApiError(403, "Admin can only view SEO Manager and Author accounts");
+      throw createApiError(
+        403,
+        "Admin can only view SEO Manager and Author accounts"
+      );
     }
     filter.role = role || { $in: ADMIN_MANAGED_ROLES };
   } else if (role) {
     filter.role = role;
   }
 
-  if (isActive !== undefined) {
-    filter.isActive = isActive === "true";
-  }
+  if (isActive !== undefined) filter.isActive = isActive === "true";
 
   if (!(includeDeleted === "true" && actor.role === ROLES.SUPER_ADMIN)) {
     filter.isDeleted = false;
@@ -99,7 +141,10 @@ const getUserByIdService = async (userId, actor) => {
   }
 
   if (actor.role === ROLES.ADMIN && !ADMIN_MANAGED_ROLES.includes(user.role)) {
-    throw createApiError(403, "Admin can only view SEO Manager and Author accounts");
+    throw createApiError(
+      403,
+      "Admin can only view SEO Manager and Author accounts"
+    );
   }
 
   return user;
@@ -114,6 +159,9 @@ const updateUserService = async (userId, updateData, actor) => {
   assertCanManageTargetRole(actor.role, user.role, "update");
 
   if (updateData.role !== undefined && updateData.role !== user.role) {
+    if (user.role === ROLES.AUTHOR) {
+      throw createApiError(400, "Cannot change role of an Author account");
+    }
     assertCanManageTargetRole(actor.role, updateData.role, "assign role to");
     user.role = updateData.role;
     user.refreshToken = null;
@@ -125,7 +173,8 @@ const updateUserService = async (userId, updateData, actor) => {
   if (updateData.bio !== undefined) user.bio = updateData.bio;
 
   if (updateData.socialLinks !== undefined) {
-    const existingLinks = user.socialLinks?.toObject?.() || user.socialLinks || {};
+    const existingLinks =
+      user.socialLinks?.toObject?.() || user.socialLinks || {};
     user.socialLinks = {
       ...existingLinks,
       ...updateData.socialLinks,
@@ -155,6 +204,248 @@ const updateUserService = async (userId, updateData, actor) => {
   delete userObj.refreshToken;
   return userObj;
 };
+
+// -------------------- DEDICATED AUTHORS --------------------
+
+const createAuthorService = async (payload, file, actor) => {
+  assertCanManageTargetRole(actor.role, ROLES.AUTHOR, "create");
+
+  const existingUser = await User.findOne({ email: payload.email }).select("_id");
+  if (existingUser) {
+    throw createApiError(409, "A user with this email already exists");
+  }
+
+  let avatarUrl = payload.avatar || "";
+  let uploadedPublicId = null;
+
+  if (file) {
+    const uploaded = await uploadBufferToCloudinary(
+      file.buffer,
+      "authors/avatars"
+    );
+    uploadedPublicId = uploaded.publicId;
+    avatarUrl = uploaded.url;
+  }
+
+  try {
+    const newAuthor = await User.create({
+      name: payload.name,
+      email: payload.email,
+      phone: payload.phone || "",
+      password: payload.password,
+      role: ROLES.AUTHOR,
+      userType: payload.userType,
+      avatar: avatarUrl,
+      bio: payload.bio || "",
+      socialLinks: payload.socialLinks || {},
+      freelancerProfiles:
+        payload.userType === "freelancer"
+          ? payload.freelancerProfiles || {}
+          : { upwork: "", fiverr: "", freelancer: "" },
+      companyDetails:
+        payload.userType === "company"
+          ? payload.companyDetails || {}
+          : { companyName: "", websiteUrl: "", position: "" },
+      isActive: true,
+      createdBy: actor._id,
+      updatedBy: actor._id,
+    });
+
+    const authorObj = newAuthor.toObject();
+    delete authorObj.password;
+    delete authorObj.refreshToken;
+    return authorObj;
+  } catch (error) {
+    if (uploadedPublicId) {
+      await deleteFromCloudinary(uploadedPublicId).catch(() => {});
+    }
+    throw error;
+  }
+};
+
+const listAuthorsService = async (query, actor) => {
+  const {
+    userType,
+    isActive,
+    includeDeleted,
+    search,
+    page = 1,
+    limit = 20,
+  } = query;
+
+  const filter = { role: ROLES.AUTHOR };
+
+  if (userType) filter.userType = userType;
+  if (isActive !== undefined) filter.isActive = isActive === "true";
+
+  if (!(includeDeleted === "true" && actor.role === ROLES.SUPER_ADMIN)) {
+    filter.isDeleted = false;
+  }
+
+  if (search) {
+    const safeSearch = escapeRegex(search);
+    filter.$or = [
+      { name: { $regex: safeSearch, $options: "i" } },
+      { email: { $regex: safeSearch, $options: "i" } },
+      { "companyDetails.companyName": { $regex: safeSearch, $options: "i" } },
+    ];
+  }
+
+  const skip = (page - 1) * limit;
+  const [authors, total] = await Promise.all([
+    User.find(filter)
+      .select("-password -refreshToken")
+      .populate("createdBy", "name email role")
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    User.countDocuments(filter),
+  ]);
+
+  return {
+    authors,
+    pagination: {
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    },
+  };
+};
+
+const getAuthorByIdService = async (authorId, actor) => {
+  const author = await User.findOne({
+    _id: authorId,
+    role: ROLES.AUTHOR,
+  })
+    .select("-password -refreshToken")
+    .populate("createdBy", "name email role");
+
+  if (!author || (author.isDeleted && actor.role !== ROLES.SUPER_ADMIN)) {
+    throw createApiError(404, "Author not found");
+  }
+
+  return author;
+};
+
+const updateAuthorService = async (authorId, updateData, file, actor) => {
+  const author = await User.findOne({
+    _id: authorId,
+    role: ROLES.AUTHOR,
+  }).select("+refreshToken");
+
+  if (!author || author.isDeleted) {
+    throw createApiError(404, "Author not found");
+  }
+
+  assertCanManageTargetRole(actor.role, author.role, "update");
+
+  const oldAvatarUrl = author.avatar || "";
+  const oldPublicId = extractCloudinaryPublicId(oldAvatarUrl);
+  let newUploadedPublicId = null;
+  let avatarChanged = false;
+
+  if (file) {
+    const uploaded = await uploadBufferToCloudinary(
+      file.buffer,
+      "authors/avatars"
+    );
+    newUploadedPublicId = uploaded.publicId;
+    author.avatar = uploaded.url;
+    avatarChanged = true;
+  } else if (updateData.avatar !== undefined && updateData.avatar !== oldAvatarUrl) {
+    author.avatar = updateData.avatar;
+    avatarChanged = true;
+  }
+
+  if (updateData.name !== undefined) author.name = updateData.name;
+  if (updateData.phone !== undefined) author.phone = updateData.phone;
+  if (updateData.bio !== undefined) author.bio = updateData.bio;
+
+  if (updateData.userType !== undefined) {
+    author.userType = updateData.userType;
+    if (updateData.userType === "individual") {
+      author.freelancerProfiles = { upwork: "", fiverr: "", freelancer: "" };
+      author.companyDetails = { companyName: "", websiteUrl: "", position: "" };
+    } else if (updateData.userType === "freelancer") {
+      author.companyDetails = { companyName: "", websiteUrl: "", position: "" };
+    } else if (updateData.userType === "company") {
+      author.freelancerProfiles = { upwork: "", fiverr: "", freelancer: "" };
+    }
+  }
+
+  if (updateData.socialLinks !== undefined) {
+    const existingLinks =
+      author.socialLinks?.toObject?.() || author.socialLinks || {};
+    const mergedLinks = { ...existingLinks, ...updateData.socialLinks };
+    const filledCount = Object.values(mergedLinks).filter(
+      (url) => typeof url === "string" && url.trim() !== ""
+    ).length;
+
+    if (filledCount < 2) {
+      if (newUploadedPublicId) {
+        await deleteFromCloudinary(newUploadedPublicId).catch(() => {});
+      }
+      throw createApiError(400, "Author must have at least 2 social profile URLs");
+    }
+    author.socialLinks = mergedLinks;
+  }
+
+  if (updateData.freelancerProfiles !== undefined) {
+    const existingFreelancer =
+      author.freelancerProfiles?.toObject?.() || author.freelancerProfiles || {};
+    author.freelancerProfiles = {
+      ...existingFreelancer,
+      ...updateData.freelancerProfiles,
+    };
+  }
+
+  if (updateData.companyDetails !== undefined) {
+    const existingCompany =
+      author.companyDetails?.toObject?.() || author.companyDetails || {};
+    author.companyDetails = {
+      ...existingCompany,
+      ...updateData.companyDetails,
+    };
+  }
+
+  if (updateData.password !== undefined) {
+    author.password = updateData.password;
+    author.refreshToken = null;
+  }
+
+  if (updateData.isActive !== undefined) {
+    author.isActive = updateData.isActive;
+    if (!updateData.isActive) {
+      author.refreshToken = null;
+    }
+  }
+
+  author.updatedBy = actor._id;
+
+  try {
+    await author.save();
+  } catch (error) {
+    // DB save failed: rollback ONLY the newly uploaded image
+    if (newUploadedPublicId) {
+      await deleteFromCloudinary(newUploadedPublicId).catch(() => {});
+    }
+    throw error;
+  }
+
+  // DB save succeeded: delete old Cloudinary image if it was replaced/removed
+  if (avatarChanged && oldPublicId && oldPublicId !== newUploadedPublicId) {
+    await deleteFromCloudinary(oldPublicId).catch(() => {});
+  }
+
+  const authorObj = author.toObject();
+  delete authorObj.password;
+  delete authorObj.refreshToken;
+  return authorObj;
+};
+
+// -------------------- SHARED STATUS & DELETE --------------------
 
 const toggleUserStatusService = async (userId, isActive, actor) => {
   return updateUserService(userId, { isActive }, actor);
@@ -200,7 +491,13 @@ const hardDeleteUserService = async (userId, actor) => {
     throw createApiError(403, "Cannot permanently delete a Super Admin account");
   }
 
+  const oldPublicId = extractCloudinaryPublicId(user.avatar);
   await user.deleteOne();
+
+  if (oldPublicId) {
+    await deleteFromCloudinary(oldPublicId).catch(() => {});
+  }
+
   return true;
 };
 
@@ -209,6 +506,10 @@ module.exports = {
   listUsersService,
   getUserByIdService,
   updateUserService,
+  createAuthorService,
+  listAuthorsService,
+  getAuthorByIdService,
+  updateAuthorService,
   toggleUserStatusService,
   softDeleteUserService,
   hardDeleteUserService,

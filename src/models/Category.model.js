@@ -18,6 +18,10 @@ const subCategorySchema = new mongoose.Schema(
       trim: true,
       default: "",
     },
+    seoMeta: {
+      metaTitle: { type: String, trim: true, maxlength: 70, default: "" },
+      metaDescription: { type: String, trim: true, maxlength: 160, default: "" },
+    },
     isActive: {
       type: Boolean,
       default: true,
@@ -65,8 +69,8 @@ const categorySchema = new mongoose.Schema(
       default: null,
     },
     seoMeta: {
-      metaTitle: { type: String, trim: true, default: "" },
-      metaDescription: { type: String, trim: true, default: "" },
+      metaTitle: { type: String, trim: true, maxlength: 70, default: "" },
+      metaDescription: { type: String, trim: true, maxlength: 160, default: "" },
     },
     isActive: {
       type: Boolean,

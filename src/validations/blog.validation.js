@@ -27,19 +27,45 @@ const parseJsonField = (val) => {
   return val;
 };
 
+// JSON array ya comma-separated string dono ko clean array mein convert karta hai
+const parseKeywordsField = (val) => {
+  if (Array.isArray(val)) {
+    return val.map((k) => String(k).trim()).filter(Boolean);
+  }
+  if (typeof val === "string") {
+    try {
+      const parsed = JSON.parse(val);
+      if (Array.isArray(parsed)) {
+        return parsed.map((k) => String(k).trim()).filter(Boolean);
+      }
+    } catch {
+      return val
+        .split(",")
+        .map((k) => k.trim())
+        .filter(Boolean);
+    }
+  }
+  return [];
+};
+
 const submitGuestBlogSchema = z.object({
   body: z.object({
     name: z.string().trim().min(2, "Name is required"),
     email: z.string().trim().email("Valid email is required"),
     phone: z.string().trim().min(7, "Valid phone number is required"),
+    title: z.string().trim().optional().default(""),
     categories: z.preprocess(
       parseJsonField,
       z.array(categoryItemSchema).min(1, "At least one category is required")
     ),
     shortDescription: z.string().trim().min(10, "Short description is required"),
     content: z.string().min(20, "Blog content is required"),
-    seoTitle: z.string().trim().max(70).optional().default(""),
+    metaTitle: z.string().trim().max(70).optional().default(""),
     focusKeyword: z.string().trim().optional().default(""),
+    secondaryKeywords: z.preprocess(
+      parseKeywordsField,
+      z.array(z.string()).optional().default([])
+    ),
     suggestedSlug: z.string().trim().optional().default(""),
     metaDescription: z.string().trim().max(160).optional().default(""),
     featuredImageUrl: z.string().trim().url().optional().or(z.literal("")),
@@ -71,8 +97,12 @@ const approveGuestBlogSchema = z.object({
       ),
       shortDescription: z.string().trim().min(10).optional(),
       content: z.string().min(20).optional(),
-      seoTitle: z.string().trim().max(70).optional(),
+      metaTitle: z.string().trim().max(70).optional(),
       focusKeyword: z.string().trim().optional(),
+      secondaryKeywords: z.preprocess(
+        parseKeywordsField,
+        z.array(z.string()).optional()
+      ),
       metaDescription: z.string().trim().max(160).optional(),
       featuredImageUrl: z.string().trim().url().optional().or(z.literal("")),
       featuredImageAlt: z.string().trim().optional(),
@@ -95,7 +125,7 @@ const rejectGuestBlogSchema = z.object({
 
 const createBlogSchema = z.object({
   body: z.object({
-    title: z.string().trim().optional().default(""),
+    title: z.string().trim().min(3, "Blog title is required"),
     slug: z.string().trim().optional().default(""),
     categories: z.preprocess(
       parseJsonField,
@@ -103,8 +133,12 @@ const createBlogSchema = z.object({
     ),
     shortDescription: z.string().trim().min(10, "Short description is required"),
     content: z.string().min(20, "Blog content is required"),
-    seoTitle: z.string().trim().max(70).optional().default(""),
+    metaTitle: z.string().trim().max(70).optional().default(""),
     focusKeyword: z.string().trim().optional().default(""),
+    secondaryKeywords: z.preprocess(
+      parseKeywordsField,
+      z.array(z.string()).optional().default([])
+    ),
     metaDescription: z.string().trim().max(160).optional().default(""),
     featuredImageUrl: z.string().trim().url().optional().or(z.literal("")),
     featuredImageAlt: z.string().trim().optional().default(""),
@@ -121,7 +155,7 @@ const createBlogSchema = z.object({
 
 const updateBlogSchema = z.object({
   body: z.object({
-    title: z.string().trim().optional(),
+    title: z.string().trim().min(3).optional(),
     slug: z.string().trim().optional(),
     categories: z.preprocess(
       parseJsonField,
@@ -129,8 +163,12 @@ const updateBlogSchema = z.object({
     ),
     shortDescription: z.string().trim().min(10).optional(),
     content: z.string().min(20).optional(),
-    seoTitle: z.string().trim().max(70).optional(),
+    metaTitle: z.string().trim().max(70).optional(),
     focusKeyword: z.string().trim().optional(),
+    secondaryKeywords: z.preprocess(
+      parseKeywordsField,
+      z.array(z.string()).optional()
+    ),
     metaDescription: z.string().trim().max(160).optional(),
     featuredImageUrl: z.string().trim().url().optional().or(z.literal("")),
     featuredImageAlt: z.string().trim().optional(),

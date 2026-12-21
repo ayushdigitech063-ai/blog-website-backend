@@ -5,13 +5,21 @@ const {
   listUsersService,
   getUserByIdService,
   updateUserService,
+  createAuthorService,
+  listAuthorsService,
+  getAuthorByIdService,
+  updateAuthorService,
   toggleUserStatusService,
   softDeleteUserService,
   hardDeleteUserService,
 } = require("../services/user.service");
 
 const createUser = asyncHandler(async (req, res) => {
-  const user = await createUserService(req.validatedData.body, req.user);
+  const user = await createUserService(
+    req.validatedData.body,
+    req.file,
+    req.user
+  );
   return sendResponse(res, 201, user, "User created successfully");
 });
 
@@ -32,6 +40,38 @@ const updateUser = asyncHandler(async (req, res) => {
     req.user
   );
   return sendResponse(res, 200, updated, "User updated successfully");
+});
+
+const createAuthor = asyncHandler(async (req, res) => {
+  const author = await createAuthorService(
+    req.validatedData.body,
+    req.file,
+    req.user
+  );
+  return sendResponse(res, 201, author, "Author created successfully");
+});
+
+const listAuthors = asyncHandler(async (req, res) => {
+  const result = await listAuthorsService(req.validatedData.query, req.user);
+  return sendResponse(res, 200, result, "Authors fetched successfully");
+});
+
+const getAuthorById = asyncHandler(async (req, res) => {
+  const author = await getAuthorByIdService(
+    req.validatedData.params.id,
+    req.user
+  );
+  return sendResponse(res, 200, author, "Author fetched successfully");
+});
+
+const updateAuthor = asyncHandler(async (req, res) => {
+  const updated = await updateAuthorService(
+    req.validatedData.params.id,
+    req.validatedData.body,
+    req.file,
+    req.user
+  );
+  return sendResponse(res, 200, updated, "Author updated successfully");
 });
 
 const toggleUserStatus = asyncHandler(async (req, res) => {
@@ -59,6 +99,10 @@ module.exports = {
   listUsers,
   getUserById,
   updateUser,
+  createAuthor,
+  listAuthors,
+  getAuthorById,
+  updateAuthor,
   toggleUserStatus,
   softDeleteUser,
   hardDeleteUser,

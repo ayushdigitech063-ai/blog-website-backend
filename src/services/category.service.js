@@ -7,12 +7,23 @@ const MAX_NAVBAR_CATEGORIES = 7;
 const normalizeSubCategories = (subCategories = []) => {
   return subCategories.map((sub) => {
     const obj = typeof sub === "string" ? { name: sub } : sub;
-    return {
+    const normalized = {
       name: obj.name.trim(),
       slug: createSlug(obj.name),
       description: obj.description || "",
+      seoMeta: {
+        metaTitle: obj.seoMeta?.metaTitle?.trim() || "",
+        metaDescription: obj.seoMeta?.metaDescription?.trim() || "",
+      },
       isActive: obj.isActive !== undefined ? obj.isActive : true,
     };
+
+    // Preserve _id on update so existing Blog references don't break
+    if (obj._id) {
+      normalized._id = obj._id;
+    }
+
+    return normalized;
   });
 };
 
@@ -73,7 +84,10 @@ const createCategoryService = async (payload, superAdminId) => {
     subCategories: normalizeSubCategories(subCategories),
     showInNavbar,
     navbarOrder: assignedOrder,
-    seoMeta,
+    seoMeta: {
+      metaTitle: seoMeta?.metaTitle?.trim() || "",
+      metaDescription: seoMeta?.metaDescription?.trim() || "",
+    },
     createdBy: superAdminId,
   });
 
@@ -175,6 +189,42 @@ const updateCategoryService = async (categoryId, updateData, superAdminId) => {
   return Category.findById(category._id).lean();
 };
 
+const toggleCategoryStatusService = async (categoryId, isActive, superAdminId) => {
+  const category = await Category.findById(categoryId);
+  if (!category) {
+    throw createApiError(404, "Category not found");
+  }
+
+  category.isActive = isActive;
+  category.updatedBy = superAdminId;
+  await category.save();
+
+  return Category.findById(category._id).lean();
+};
+
+const toggleSubCategoryStatusService = async (
+  categoryId,
+  subId,
+  isActive,
+  superAdminId
+) => {
+  const category = await Category.findById(categoryId);
+  if (!category) {
+    throw createApiError(404, "Category not found");
+  }
+
+  const subCategory = category.subCategories.id(subId);
+  if (!subCategory) {
+    throw createApiError(404, "Subcategory not found");
+  }
+
+  subCategory.isActive = isActive;
+  category.updatedBy = superAdminId;
+  await category.save();
+
+  return Category.findById(category._id).lean();
+};
+
 const reorderNavbarCategoriesService = async (items, superAdminId) => {
   const ids = items.map((item) => item.id);
   const existingCategories = await Category.find({ _id: { $in: ids } });
@@ -207,7 +257,7 @@ const getNavbarCategoriesService = async () => {
     showInNavbar: true,
     isActive: true,
   })
-    .select("name slug navbarOrder subCategories")
+    .select("name slug navbarOrder seoMeta subCategories")
     .sort({ navbarOrder: 1 })
     .limit(MAX_NAVBAR_CATEGORIES)
     .lean();
@@ -216,7 +266,7 @@ const getNavbarCategoriesService = async () => {
     ...cat,
     subCategories: (cat.subCategories || [])
       .filter((sub) => sub.isActive)
-      .map(({ _id, name, slug }) => ({ _id, name, slug })),
+      .map(({ _id, name, slug, seoMeta }) => ({ _id, name, slug, seoMeta })),
   }));
 };
 
@@ -253,6 +303,8 @@ const deleteCategoryService = async (categoryId) => {
 module.exports = {
   createCategoryService,
   updateCategoryService,
+  toggleCategoryStatusService,
+  toggleSubCategoryStatusService,
   reorderNavbarCategoriesService,
   getNavbarCategoriesService,
   getAllCategoriesTreeService,
