@@ -5,6 +5,9 @@ const {
   updateCategory,
   reorderNavbarCategories,
   deleteCategory,
+  toggleCategoryStatus,
+  toggleSubCategoryStatus
+
 } = require("../controllers/category.controller");
 const { protect } = require("../middlewares/auth.middleware");
 const { authorizeRoles } = require("../middlewares/rbac.middleware");
@@ -14,6 +17,8 @@ const {
   updateCategorySchema,
   reorderNavbarSchema,
   categoryIdParamSchema,
+  toggleSubCategoryStatusSchema,
+  toggleCategoryStatusSchema
 } = require("../validations/category.validation");
 const { ROLES } = require("../constants/roles");
 
@@ -56,6 +61,21 @@ router.delete(
   authorizeRoles(ROLES.SUPER_ADMIN),
   validate(categoryIdParamSchema),
   deleteCategory
+);
+
+router.patch(
+  "/status/:id",
+    authorizeRoles(ROLES.SUPER_ADMIN),
+  validate(toggleCategoryStatusSchema),
+  toggleCategoryStatus
+);
+
+// Single subcategory status toggle
+router.patch(
+  "/:id/subcategories/:subId/status",
+    authorizeRoles(ROLES.SUPER_ADMIN),
+  validate(toggleSubCategoryStatusSchema),
+  toggleSubCategoryStatus
 );
 
 module.exports = router;

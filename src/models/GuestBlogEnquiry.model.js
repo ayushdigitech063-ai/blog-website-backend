@@ -56,6 +56,11 @@ const guestBlogEnquirySchema = new mongoose.Schema(
     },
 
     // Blog Core
+    title: {
+      type: String,
+      trim: true,
+      default: "",
+    },
     shortDescription: {
       type: String,
       required: true,
@@ -79,7 +84,7 @@ const guestBlogEnquirySchema = new mongoose.Schema(
     },
 
     // SEO Details (Optional)
-    seoTitle: {
+    metaTitle: {
       type: String,
       trim: true,
       maxlength: 70,
@@ -89,6 +94,10 @@ const guestBlogEnquirySchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: "",
+    },
+    secondaryKeywords: {
+      type: [String],
+      default: [],
     },
     suggestedSlug: {
       type: String,

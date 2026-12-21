@@ -47,8 +47,8 @@ const createBlogService = async (payload, file, currentUser) => {
   const contentImages = extractContentImages(payload.content);
   const rawSlugSource =
     payload.slug ||
-    payload.seoTitle ||
     payload.title ||
+    payload.metaTitle ||
     payload.shortDescription.split(" ").slice(0, 7).join(" ");
   const slug = await generateUniqueSlug(Blog, rawSlugSource);
 
@@ -72,15 +72,16 @@ const createBlogService = async (payload, file, currentUser) => {
   const status = payload.status || "draft";
 
   const blog = await Blog.create({
-    title: payload.title || payload.seoTitle || "",
+    title: payload.title,
     slug,
     categories: validatedCategories,
     shortDescription: payload.shortDescription,
     content: payload.content,
     featuredImage,
     contentImages,
-    seoTitle: payload.seoTitle || "",
+    metaTitle: payload.metaTitle || payload.title,
     focusKeyword: payload.focusKeyword || "",
+    secondaryKeywords: payload.secondaryKeywords || [],
     metaDescription: payload.metaDescription || "",
     faqs: payload.faqs || [],
     authorType,
@@ -93,7 +94,7 @@ const createBlogService = async (payload, file, currentUser) => {
   });
 
   const populated = await Blog.findById(blog._id)
-    .populate("categories.category", "name slug subCategories")
+    .populate("categories.category", "name slug seoMeta subCategories")
     .populate("author", "name email role avatar bio socialLinks")
     .populate("createdBy", "name email role");
 
@@ -173,7 +174,9 @@ const listBlogsService = async (query = {}, currentUser = null) => {
   if (query.search) {
     filter.$or = [
       { title: { $regex: query.search, $options: "i" } },
-      { seoTitle: { $regex: query.search, $options: "i" } },
+      { metaTitle: { $regex: query.search, $options: "i" } },
+      { focusKeyword: { $regex: query.search, $options: "i" } },
+      { secondaryKeywords: { $regex: query.search, $options: "i" } },
       { shortDescription: { $regex: query.search, $options: "i" } },
     ];
   }
@@ -183,7 +186,7 @@ const listBlogsService = async (query = {}, currentUser = null) => {
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
-      .populate("categories.category", "name slug subCategories")
+      .populate("categories.category", "name slug seoMeta subCategories")
       .populate("author", "name email role avatar bio socialLinks")
       .populate("createdBy", "name email role"),
     Blog.countDocuments(filter),
@@ -206,7 +209,7 @@ const getBlogByIdOrSlugService = async (identifier) => {
   query.isDeleted = { $ne: true };
 
   const blog = await Blog.findOne(query)
-    .populate("categories.category", "name slug subCategories")
+    .populate("categories.category", "name slug seoMeta subCategories")
     .populate("author", "name email role avatar bio socialLinks")
     .populate("createdBy", "name email role")
     .populate("updatedBy", "name email role");
@@ -278,9 +281,12 @@ const updateBlogService = async (blogId, updates = {}, file, currentUser) => {
     blog.content = updates.content;
     blog.contentImages = extractContentImages(updates.content);
   }
-  if (updates.seoTitle !== undefined) blog.seoTitle = updates.seoTitle;
+  if (updates.metaTitle !== undefined) blog.metaTitle = updates.metaTitle;
   if (updates.focusKeyword !== undefined) {
     blog.focusKeyword = updates.focusKeyword;
+  }
+  if (updates.secondaryKeywords !== undefined) {
+    blog.secondaryKeywords = updates.secondaryKeywords;
   }
   if (updates.metaDescription !== undefined) {
     blog.metaDescription = updates.metaDescription;
@@ -319,7 +325,7 @@ const updateBlogService = async (blogId, updates = {}, file, currentUser) => {
   await blog.save();
 
   const populated = await Blog.findById(blog._id)
-    .populate("categories.category", "name slug subCategories")
+    .populate("categories.category", "name slug seoMeta subCategories")
     .populate("author", "name email role avatar bio socialLinks")
     .populate("createdBy", "name email role")
     .populate("updatedBy", "name email role");
@@ -341,10 +347,81 @@ const softDeleteBlogService = async (blogId, currentUser) => {
   return blog;
 };
 
+const getLatestBlogsService = async (query = {}) => {
+  const limit = Math.min(20, Math.max(1, Number(query.limit) || 6));
+
+  const filter = {
+    status: "published",
+    isDeleted: { $ne: true },
+  };
+
+  if (query.excludeSlug) {
+    filter.slug = { $ne: query.excludeSlug.toLowerCase().trim() };
+  }
+
+  if (query.category) {
+    if (objectIdRegex.test(query.category)) {
+      filter["categories.category"] = query.category;
+    } else {
+      const cat = await Category.findOne({
+        slug: query.category.toLowerCase().trim(),
+        isActive: true,
+      })
+        .select("_id")
+        .lean();
+
+      if (!cat) return [];
+      filter["categories.category"] = cat._id;
+    }
+  }
+
+  const blogs = await Blog.find(filter)
+    .sort({ publishedAt: -1, createdAt: -1 })
+    .limit(limit)
+    .select(
+      "title metaTitle slug shortDescription featuredImage categories authorType author guestAuthor.name publishedAt"
+    )
+    .populate("categories.category", "name slug seoMeta subCategories")
+    .populate("author", "name role avatar")
+    .lean();
+
+  return blogs.map((doc) => {
+    const formatted = formatCategoriesInDoc(doc);
+
+    const author =
+      formatted.authorType === "guest" || !formatted.author
+        ? {
+            type: "guest",
+            name: "Guest Author",
+            avatar: "",
+          }
+        : {
+            type: "user",
+            name: formatted.author.name || "Team",
+            avatar: formatted.author.avatar || "",
+          };
+
+    return {
+      _id: formatted._id,
+      title: formatted.title || formatted.metaTitle || "",
+      slug: formatted.slug,
+      shortDescription: formatted.shortDescription,
+      featuredImage: {
+        url: formatted.featuredImage?.url || "",
+        altText: formatted.featuredImage?.altText || "",
+      },
+      categories: formatted.categories,
+      author,
+      publishedAt: formatted.publishedAt,
+    };
+  });
+};
+
 module.exports = {
   createBlogService,
   listBlogsService,
   getBlogByIdOrSlugService,
   updateBlogService,
   softDeleteBlogService,
+  getLatestBlogsService,
 };

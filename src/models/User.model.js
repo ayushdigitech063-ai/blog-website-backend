@@ -32,6 +32,12 @@ const userSchema = new mongoose.Schema(
       enum: Object.values(ROLES),
       default: ROLES.ADMIN,
     },
+    userType: {
+      type: String,
+      enum: ["individual", "freelancer", "company"],
+      default: "individual",
+      index: true,
+    },
     avatar: {
       type: String,
       default: "",
@@ -47,6 +53,16 @@ const userSchema = new mongoose.Schema(
       youtube: { type: String, trim: true, default: "" },
       instagram: { type: String, trim: true, default: "" },
       website: { type: String, trim: true, default: "" },
+    },
+    freelancerProfiles: {
+      upwork: { type: String, trim: true, default: "" },
+      fiverr: { type: String, trim: true, default: "" },
+      freelancer: { type: String, trim: true, default: "" },
+    },
+    companyDetails: {
+      companyName: { type: String, trim: true, default: "" },
+      websiteUrl: { type: String, trim: true, default: "" },
+      position: { type: String, trim: true, default: "" },
     },
     isActive: {
       type: Boolean,

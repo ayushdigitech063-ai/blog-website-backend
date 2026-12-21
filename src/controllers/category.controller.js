@@ -3,6 +3,8 @@ const { sendResponse } = require("../utils/ApiResponse");
 const {
   createCategoryService,
   updateCategoryService,
+  toggleCategoryStatusService,
+  toggleSubCategoryStatusService,
   reorderNavbarCategoriesService,
   getNavbarCategoriesService,
   getAllCategoriesTreeService,
@@ -55,6 +57,27 @@ const updateCategory = asyncHandler(async (req, res) => {
   return sendResponse(res, 200, updated, "Category updated successfully");
 });
 
+const toggleCategoryStatus = asyncHandler(async (req, res) => {
+  const updated = await toggleCategoryStatusService(
+    req.validatedData.params.id,
+    req.validatedData.body.isActive,
+    req.user._id
+  );
+  const statusText = updated.isActive ? "activated" : "deactivated";
+  return sendResponse(res, 200, updated, `Category ${statusText} successfully`);
+});
+
+const toggleSubCategoryStatus = asyncHandler(async (req, res) => {
+  const updated = await toggleSubCategoryStatusService(
+    req.validatedData.params.id,
+    req.validatedData.params.subId,
+    req.validatedData.body.isActive,
+    req.user._id
+  );
+  const statusText = req.validatedData.body.isActive ? "activated" : "deactivated";
+  return sendResponse(res, 200, updated, `Subcategory ${statusText} successfully`);
+});
+
 const reorderNavbarCategories = asyncHandler(async (req, res) => {
   const updatedNavbar = await reorderNavbarCategoriesService(
     req.validatedData.body.items,
@@ -79,6 +102,8 @@ module.exports = {
   getPublicCategories,
   getAdminCategories,
   updateCategory,
+  toggleCategoryStatus,
+  toggleSubCategoryStatus,
   reorderNavbarCategories,
   deleteCategory,
 };

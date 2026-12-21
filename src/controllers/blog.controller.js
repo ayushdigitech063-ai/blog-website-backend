@@ -6,6 +6,7 @@ const {
   getBlogByIdOrSlugService,
   updateBlogService,
   softDeleteBlogService,
+  getLatestBlogsService
 } = require("../services/blog.service");
 
 const createBlog = asyncHandler(async (req, res) => {
@@ -47,6 +48,16 @@ const softDeleteBlog = asyncHandler(async (req, res) => {
   return sendResponse(res, 200, { blog }, "Blog deleted successfully");
 });
 
+const getLatestBlogs = asyncHandler(async (req, res) => {
+  const blogs = await getLatestBlogsService(req.query);
+  return sendResponse(
+    res,
+    200,
+    { blogs },
+    "Latest blogs fetched successfully"
+  );
+});
+
 module.exports = {
   createBlog,
   listBlogs,
@@ -54,4 +65,5 @@ module.exports = {
   getBlogDetails,
   updateBlog,
   softDeleteBlog,
+  getLatestBlogs
 };

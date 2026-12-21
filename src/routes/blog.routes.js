@@ -15,6 +15,7 @@ const {
   getBlogDetails,
   updateBlog,
   softDeleteBlog,
+  getLatestBlogs
 } = require("../controllers/blog.controller");
 
 const router = express.Router();
@@ -27,7 +28,9 @@ const allBlogRoles = [
 
 // Public endpoints (profile blogs ke liye ?authorId=<USER_ID> bhejo)
 router.get("/public/list", listPublicBlogs);
+router.get("/public/latest", getLatestBlogs);
 router.get("/public/:idOrSlug", getBlogDetails);
+
 
 // Protected internal endpoints
 router.post(

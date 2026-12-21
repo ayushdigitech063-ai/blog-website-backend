@@ -57,13 +57,15 @@ const submitGuestBlogService = async (payload, file) => {
     name: payload.name,
     email: payload.email,
     phone: payload.phone,
+    title: payload.title || payload.metaTitle || "",
     categories: validatedCategories,
     shortDescription: payload.shortDescription,
     content: payload.content,
     featuredImage,
     contentImages,
-    seoTitle: payload.seoTitle || "",
+    metaTitle: payload.metaTitle || "",
     focusKeyword: payload.focusKeyword || "",
+    secondaryKeywords: payload.secondaryKeywords || [],
     suggestedSlug: payload.suggestedSlug || "",
     metaDescription: payload.metaDescription || "",
     faqs: payload.faqs || [],
@@ -73,7 +75,7 @@ const submitGuestBlogService = async (payload, file) => {
 
   const populated = await GuestBlogEnquiry.findById(enquiry._id).populate(
     "categories.category",
-    "name slug subCategories"
+    "name slug seoMeta subCategories"
   );
 
   return formatCategoriesInDoc(populated);
@@ -92,7 +94,10 @@ const listGuestBlogEnquiriesService = async (query = {}) => {
     filter.$or = [
       { name: { $regex: query.search, $options: "i" } },
       { email: { $regex: query.search, $options: "i" } },
-      { seoTitle: { $regex: query.search, $options: "i" } },
+      { title: { $regex: query.search, $options: "i" } },
+      { metaTitle: { $regex: query.search, $options: "i" } },
+      { focusKeyword: { $regex: query.search, $options: "i" } },
+      { secondaryKeywords: { $regex: query.search, $options: "i" } },
       { shortDescription: { $regex: query.search, $options: "i" } },
     ];
   }
@@ -102,7 +107,7 @@ const listGuestBlogEnquiriesService = async (query = {}) => {
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
-      .populate("categories.category", "name slug subCategories")
+      .populate("categories.category", "name slug seoMeta subCategories")
       .populate("reviewedBy", "name email role")
       .populate("publishedBlogId", "slug status"),
     GuestBlogEnquiry.countDocuments(filter),
@@ -121,7 +126,7 @@ const listGuestBlogEnquiriesService = async (query = {}) => {
 
 const getGuestBlogEnquiryByIdService = async (id) => {
   const enquiry = await GuestBlogEnquiry.findById(id)
-    .populate("categories.category", "name slug subCategories")
+    .populate("categories.category", "name slug seoMeta subCategories")
     .populate("reviewedBy", "name email role")
     .populate("publishedBlogId", "slug status");
 
@@ -183,14 +188,16 @@ const approveGuestBlogEnquiryService = async (
 
   const finalContent = updates.content ?? enquiry.content;
   const finalContentImages = extractContentImages(finalContent);
-  const finalSeoTitle = updates.seoTitle ?? enquiry.seoTitle;
+  const finalMetaTitle = updates.metaTitle ?? enquiry.metaTitle;
+  const finalTitle = updates.title || enquiry.title || finalMetaTitle || "";
   const finalShortDescription =
     updates.shortDescription ?? enquiry.shortDescription;
 
   const rawSlugSource =
     updates.slug ||
     enquiry.suggestedSlug ||
-    finalSeoTitle ||
+    finalTitle ||
+    finalMetaTitle ||
     finalShortDescription.split(" ").slice(0, 7).join(" ");
 
   const slug = await generateUniqueSlug(Blog, rawSlugSource);
@@ -218,15 +225,16 @@ const approveGuestBlogEnquiryService = async (
   const status = updates.status || "published";
 
   const blog = await Blog.create({
-    title: updates.title || finalSeoTitle || "",
+    title: finalTitle,
     slug,
     categories: finalCategories,
     shortDescription: finalShortDescription,
     content: finalContent,
     featuredImage,
     contentImages: finalContentImages,
-    seoTitle: finalSeoTitle,
+    metaTitle: finalMetaTitle || finalTitle,
     focusKeyword: updates.focusKeyword ?? enquiry.focusKeyword,
+    secondaryKeywords: updates.secondaryKeywords ?? enquiry.secondaryKeywords,
     metaDescription: updates.metaDescription ?? enquiry.metaDescription,
     faqs: updates.faqs ?? enquiry.faqs,
     authorType,
@@ -248,11 +256,11 @@ const approveGuestBlogEnquiryService = async (
 
   const [populatedEnquiry, populatedBlog] = await Promise.all([
     GuestBlogEnquiry.findById(enquiry._id)
-      .populate("categories.category", "name slug subCategories")
+      .populate("categories.category", "name slug seoMeta subCategories")
       .populate("reviewedBy", "name email role")
       .populate("publishedBlogId", "slug status"),
     Blog.findById(blog._id)
-      .populate("categories.category", "name slug subCategories")
+      .populate("categories.category", "name slug seoMeta subCategories")
       .populate("author", "name email role avatar bio socialLinks"),
   ]);
 
@@ -284,7 +292,7 @@ const rejectGuestBlogEnquiryService = async (
 
   const populated = await GuestBlogEnquiry.findById(enquiry._id).populate(
     "categories.category",
-    "name slug subCategories"
+    "name slug seoMeta subCategories"
   );
 
   return formatCategoriesInDoc(populated);

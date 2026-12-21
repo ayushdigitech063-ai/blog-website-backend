@@ -26,10 +26,11 @@ const categoryItemSchema = new mongoose.Schema(
 
 const blogSchema = new mongoose.Schema(
   {
+    // Main Blog Title (blog-title)
     title: {
       type: String,
+      required: true,
       trim: true,
-      default: "",
     },
     slug: {
       type: String,
@@ -70,7 +71,7 @@ const blogSchema = new mongoose.Schema(
     },
 
     // SEO Details
-    seoTitle: {
+    metaTitle: {
       type: String,
       trim: true,
       maxlength: 70,
@@ -80,6 +81,10 @@ const blogSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: "",
+    },
+    secondaryKeywords: {
+      type: [String],
+      default: [],
     },
     metaDescription: {
       type: String,
