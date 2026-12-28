@@ -9,6 +9,8 @@ const {
   listAuthorsService,
   getAuthorByIdService,
   updateAuthorService,
+  getPublicAuthorProfileService,
+  getPublicAuthorBlogsService,
   toggleUserStatusService,
   softDeleteUserService,
   hardDeleteUserService,
@@ -74,6 +76,16 @@ const updateAuthor = asyncHandler(async (req, res) => {
   return sendResponse(res, 200, updated, "Author updated successfully");
 });
 
+const getPublicAuthorProfile = asyncHandler(async (req, res) => {
+  const data = await getPublicAuthorProfileService(req.params.slug);
+  return sendResponse(res, 200, data, "Author profile fetched successfully");
+});
+
+const getPublicAuthorBlogs = asyncHandler(async (req, res) => {
+  const data = await getPublicAuthorBlogsService(req.params.slug, req.query);
+  return sendResponse(res, 200, data, "Author blogs fetched successfully");
+});
+
 const toggleUserStatus = asyncHandler(async (req, res) => {
   const updated = await toggleUserStatusService(
     req.validatedData.params.id,
@@ -103,6 +115,8 @@ module.exports = {
   listAuthors,
   getAuthorById,
   updateAuthor,
+  getPublicAuthorProfile,
+  getPublicAuthorBlogs,
   toggleUserStatus,
   softDeleteUser,
   hardDeleteUser,

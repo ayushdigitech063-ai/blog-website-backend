@@ -13,6 +13,10 @@ const {
   validateCategorySelections,
   formatCategoriesInDoc,
 } = require("../utils/categoryHelper");
+const {
+  consumeAuthorCreditAtomic,
+  refundAuthorCredit,
+} = require("./package.service");
 
 const objectIdRegex = /^[0-9a-fA-F]{24}$/;
 
@@ -71,27 +75,42 @@ const createBlogService = async (payload, file, currentUser) => {
 
   const status = payload.status || "draft";
 
-  const blog = await Blog.create({
-    title: payload.title,
-    slug,
-    categories: validatedCategories,
-    shortDescription: payload.shortDescription,
-    content: payload.content,
-    featuredImage,
-    contentImages,
-    metaTitle: payload.metaTitle || payload.title,
-    focusKeyword: payload.focusKeyword || "",
-    secondaryKeywords: payload.secondaryKeywords || [],
-    metaDescription: payload.metaDescription || "",
-    faqs: payload.faqs || [],
-    authorType,
-    author,
-    source: "internal",
-    status,
-    publishedAt: status === "published" ? new Date() : null,
-    createdBy: currentUser._id,
-    updatedBy: currentUser._id,
-  });
+  // Deduct 1 credit atomically ONLY for Authors (after all validations & image upload pass)
+  let consumedBucketId = null;
+  if (currentUser.role === ROLES.AUTHOR) {
+    consumedBucketId = await consumeAuthorCreditAtomic(currentUser._id);
+  }
+
+  let blog;
+  try {
+    blog = await Blog.create({
+      title: payload.title,
+      slug,
+      categories: validatedCategories,
+      shortDescription: payload.shortDescription,
+      content: payload.content,
+      featuredImage,
+      contentImages,
+      metaTitle: payload.metaTitle || payload.title,
+      focusKeyword: payload.focusKeyword || "",
+      secondaryKeywords: payload.secondaryKeywords || [],
+      metaDescription: payload.metaDescription || "",
+      faqs: payload.faqs || [],
+      authorType,
+      author,
+      source: "internal",
+      status,
+      publishedAt: status === "published" ? new Date() : null,
+      createdBy: currentUser._id,
+      updatedBy: currentUser._id,
+    });
+  } catch (error) {
+    // Refund credit if Blog.create() fails
+    if (consumedBucketId) {
+      await refundAuthorCredit(consumedBucketId);
+    }
+    throw error;
+  }
 
   const populated = await Blog.findById(blog._id)
     .populate("categories.category", "name slug seoMeta subCategories")
