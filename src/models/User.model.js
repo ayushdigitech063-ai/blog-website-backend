@@ -9,6 +9,14 @@ const userSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    slug: {
+  type: String,
+  unique: true,
+  sparse: true, // allows non-author accounts to omit slug without duplicate-null errors
+  lowercase: true,
+  trim: true,
+  index: true,
+},
     email: {
       type: String,
       required: true,

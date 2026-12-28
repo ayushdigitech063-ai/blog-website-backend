@@ -1,0 +1,46 @@
+const { asyncHandler } = require("../utils/asyncHandler");
+const { sendResponse } = require("../utils/ApiResponse");
+const { createApiError } = require("../utils/ApiError");
+const {
+  getPublicPageSeoService,
+  listAllPageSeoService,
+  upsertPageSeoService,
+  deletePageSeoService,
+} = require("../services/pageSeo.service");
+
+const getPublicPageSeo = asyncHandler(async (req, res) => {
+  const data = await getPublicPageSeoService(req.params.slug);
+  if (!data) {
+    throw createApiError(404, "Page SEO not found");
+  }
+  return sendResponse(res, 200, data, "Page SEO fetched successfully");
+});
+
+const listAllPageSeo = asyncHandler(async (req, res) => {
+  const pages = await listAllPageSeoService();
+  return sendResponse(res, 200, { pages }, "Page SEO list fetched successfully");
+});
+
+const upsertPageSeo = asyncHandler(async (req, res) => {
+  const page = await upsertPageSeoService(
+    req.params.slug,
+    req.validatedData.body,
+    req.user
+  );
+  return sendResponse(res, 200, { page }, "Page SEO saved successfully");
+});
+
+const deletePageSeo = asyncHandler(async (req, res) => {
+  const deleted = await deletePageSeoService(req.params.slug);
+  if (!deleted) {
+    throw createApiError(404, "Page SEO not found");
+  }
+  return sendResponse(res, 200, null, "Page SEO deleted successfully");
+});
+
+module.exports = {
+  getPublicPageSeo,
+  listAllPageSeo,
+  upsertPageSeo,
+  deletePageSeo,
+};

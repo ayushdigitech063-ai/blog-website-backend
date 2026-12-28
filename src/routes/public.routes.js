@@ -4,6 +4,13 @@ const {
   getPublicCategories,
 } = require("../controllers/category.controller");
 
+const {
+  // ...existing imports
+  getPublicAuthorProfile,
+  getPublicAuthorBlogs,
+} = require("../controllers/user.controller");
+
+
 const router = express.Router();
 
 // Public Categories (Hover subcategories ke saath)
@@ -16,4 +23,6 @@ router.get("/categories", getPublicCategories);
 // router.get("/blogs/:slug", ...);
 // router.post("/newsletter/subscribe", ...);
 
+router.get("/authors/:slug", getPublicAuthorProfile);
+router.get("/authors/:slug/blogs", getPublicAuthorBlogs);
 module.exports = router;

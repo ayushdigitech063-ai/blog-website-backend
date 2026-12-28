@@ -1,10 +1,13 @@
 const { User } = require("../models/User.model");
+const { Blog } = require("../models/Blog.model");
 const { createApiError } = require("../utils/ApiError");
 const { ROLES } = require("../constants/roles");
 const {
   uploadBufferToCloudinary,
   deleteFromCloudinary,
 } = require("../utils/cloudinary");
+const { getAuthorQuotaService } = require("./package.service");
+const { formatCategoriesInDoc } = require("../utils/categoryHelper");
 
 const ADMIN_MANAGED_ROLES = [ROLES.SEO_MANAGER, ROLES.AUTHOR];
 
@@ -16,6 +19,37 @@ const extractCloudinaryPublicId = (url) => {
   }
   const match = url.match(/\/upload\/(?:v\d+\/)?([^\.]+)/);
   return match ? match[1] : null;
+};
+
+const toCleanSlug = (text) =>
+  String(text || "")
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s-]/g, "")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+
+const resolveUniqueAuthorSlug = async (rawValue, excludeUserId = null) => {
+  const cleanSlug = toCleanSlug(rawValue);
+  if (!cleanSlug) {
+    throw createApiError(400, "Please provide a valid slug");
+  }
+
+  const query = { slug: cleanSlug };
+  if (excludeUserId) {
+    query._id = { $ne: excludeUserId };
+  }
+
+  const existing = await User.findOne(query).select("_id").lean();
+  if (existing) {
+    throw createApiError(
+      409,
+      `Slug '${cleanSlug}' already exists. Please enter a different custom slug.`
+    );
+  }
+
+  return cleanSlug;
 };
 
 const assertCanManageTargetRole = (actorRole, targetRole, actionLabel) => {
@@ -215,6 +249,9 @@ const createAuthorService = async (payload, file, actor) => {
     throw createApiError(409, "A user with this email already exists");
   }
 
+  const rawSlugSource = payload.slug?.trim() || payload.name;
+  const slug = await resolveUniqueAuthorSlug(rawSlugSource);
+
   let avatarUrl = payload.avatar || "";
   let uploadedPublicId = null;
 
@@ -230,6 +267,7 @@ const createAuthorService = async (payload, file, actor) => {
   try {
     const newAuthor = await User.create({
       name: payload.name,
+      slug,
       email: payload.email,
       phone: payload.phone || "",
       password: payload.password,
@@ -303,8 +341,18 @@ const listAuthorsService = async (query, actor) => {
     User.countDocuments(filter),
   ]);
 
+  const authorsWithQuota = await Promise.all(
+    authors.map(async (author) => {
+      const quota = await getAuthorQuotaService(author._id);
+      return {
+        ...author,
+        quota,
+      };
+    })
+  );
+
   return {
-    authors,
+    authors: authorsWithQuota,
     pagination: {
       total,
       page,
@@ -320,13 +368,19 @@ const getAuthorByIdService = async (authorId, actor) => {
     role: ROLES.AUTHOR,
   })
     .select("-password -refreshToken")
-    .populate("createdBy", "name email role");
+    .populate("createdBy", "name email role")
+    .lean();
 
   if (!author || (author.isDeleted && actor.role !== ROLES.SUPER_ADMIN)) {
     throw createApiError(404, "Author not found");
   }
 
-  return author;
+  const quota = await getAuthorQuotaService(author._id);
+
+  return {
+    ...author,
+    quota,
+  };
 };
 
 const updateAuthorService = async (authorId, updateData, file, actor) => {
@@ -340,6 +394,13 @@ const updateAuthorService = async (authorId, updateData, file, actor) => {
   }
 
   assertCanManageTargetRole(actor.role, author.role, "update");
+
+  if (updateData.slug !== undefined && updateData.slug.trim() !== "") {
+    const nextSlug = toCleanSlug(updateData.slug);
+    if (nextSlug !== author.slug) {
+      author.slug = await resolveUniqueAuthorSlug(nextSlug, author._id);
+    }
+  }
 
   const oldAvatarUrl = author.avatar || "";
   const oldPublicId = extractCloudinaryPublicId(oldAvatarUrl);
@@ -445,6 +506,91 @@ const updateAuthorService = async (authorId, updateData, file, actor) => {
   return authorObj;
 };
 
+// -------------------- PUBLIC AUTHOR PROFILE (SLUG ONLY) --------------------
+
+const getPublicAuthorProfileService = async (slug) => {
+  const cleanSlug = toCleanSlug(slug);
+
+  const author = await User.findOne({
+    slug: cleanSlug,
+    role: ROLES.AUTHOR,
+    isActive: true,
+    isDeleted: { $ne: true },
+  })
+    .select(
+      "name slug avatar bio userType socialLinks freelancerProfiles companyDetails createdAt"
+    )
+    .lean();
+
+  if (!author) {
+    throw createApiError(404, "Author profile not found");
+  }
+
+  const totalPublishedBlogs = await Blog.countDocuments({
+    authorType: "user",
+    author: author._id,
+    status: "published",
+    isDeleted: { $ne: true },
+  });
+
+  return {
+    author,
+    stats: {
+      totalPublishedBlogs,
+    },
+  };
+};
+
+const getPublicAuthorBlogsService = async (slug, query = {}) => {
+  const cleanSlug = toCleanSlug(slug);
+  const page = Math.max(1, Number(query.page) || 1);
+  const limit = Math.min(50, Math.max(1, Number(query.limit) || 12));
+  const skip = (page - 1) * limit;
+
+  const author = await User.findOne({
+    slug: cleanSlug,
+    role: ROLES.AUTHOR,
+    isActive: true,
+    isDeleted: { $ne: true },
+  })
+    .select("_id")
+    .lean();
+
+  if (!author) {
+    throw createApiError(404, "Author not found");
+  }
+
+  const filter = {
+    authorType: "user",
+    author: author._id,
+    status: "published",
+    isDeleted: { $ne: true },
+  };
+
+  const [blogs, total] = await Promise.all([
+    Blog.find(filter)
+      .sort({ publishedAt: -1, createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .select(
+        "title metaTitle slug shortDescription featuredImage categories publishedAt"
+      )
+      .populate("categories.category", "name slug seoMeta subCategories")
+      .lean(),
+    Blog.countDocuments(filter),
+  ]);
+
+  return {
+    blogs: blogs.map(formatCategoriesInDoc),
+    pagination: {
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    },
+  };
+};
+
 // -------------------- SHARED STATUS & DELETE --------------------
 
 const toggleUserStatusService = async (userId, isActive, actor) => {
@@ -510,6 +656,8 @@ module.exports = {
   listAuthorsService,
   getAuthorByIdService,
   updateAuthorService,
+  getPublicAuthorProfileService,
+  getPublicAuthorBlogsService,
   toggleUserStatusService,
   softDeleteUserService,
   hardDeleteUserService,

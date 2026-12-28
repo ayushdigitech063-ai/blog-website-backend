@@ -8,7 +8,9 @@ const uploadRoutes = require("./upload.routes");
 const guestBlogRoutes = require("./guestBlog.routes");
 const blogRoutes = require("./blog.routes");
 const authorEnquiryRoutes = require("./authorEnquiry.routes");
-const siteInfoRoutes = require("./siteInfo.routes")
+const siteInfoRoutes = require("./siteInfo.routes");
+const packageRoutes = require("./package.routes");
+const pageSeoRoutes = require("./pageSeo.routes");
 const { sendResponse } = require("../utils/ApiResponse");
 
 const router = express.Router();
@@ -33,6 +35,8 @@ router.use("/admin/categories", categoryRoutes);
 router.use("/admin/users", userRoutes);
 router.use("/site-info", siteInfoRoutes);
 router.use("/author-enquiries", authorEnquiryRoutes);
+router.use("/packages", packageRoutes);
+router.use("/page-seo", pageSeoRoutes);
 
 // New Blog & Media routes
 router.use("/upload", uploadRoutes);
