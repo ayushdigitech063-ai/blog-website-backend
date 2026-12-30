@@ -20,7 +20,16 @@ const parseKeywordsField = (val) => {
   return [];
 };
 
+const pageSlugParamSchema = z.object({
+  params: z.object({
+    slug: z.string().trim().min(1, "Page slug is required").max(120),
+  }),
+});
+
 const upsertPageSeoSchema = z.object({
+  params: z.object({
+    slug: z.string().trim().min(1, "Page slug is required").max(120),
+  }),
   body: z.object({
     pageName: z.string().trim().min(2, "Page name is required").max(100),
     seoMeta: z.object({
@@ -46,5 +55,6 @@ const upsertPageSeoSchema = z.object({
 });
 
 module.exports = {
+  pageSlugParamSchema,
   upsertPageSeoSchema,
 };

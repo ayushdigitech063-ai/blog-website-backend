@@ -19,6 +19,17 @@ const optionalUrlSchema = z
   .string()
   .trim()
   .url("Please enter a valid URL (starting with http:// or https://)")
+  .refine(
+    (val) => {
+      try {
+        const parsed = new URL(val);
+        return parsed.protocol === "http:" || parsed.protocol === "https:";
+      } catch {
+        return false;
+      }
+    },
+    { message: "URL must start with http:// or https://" }
+  )
   .optional()
   .or(z.literal(""));
 
@@ -95,6 +106,7 @@ const createAuthorSchema = z.object({
         .trim()
         .min(2, "Name must be at least 2 characters")
         .max(80, "Name cannot exceed 80 characters"),
+        slug: z.string().trim().max(100).optional().or(z.literal("")),
       email: z
         .string({ error: "Email is required" })
         .trim()
@@ -187,6 +199,7 @@ const updateAuthorSchema = z.object({
   }),
   body: z.object({
     name: z.string().trim().min(2).max(80).optional(),
+    slug: z.string().trim().max(100).optional().or(z.literal("")),
     phone: phoneSchema,
     password: z.string().min(8).max(64).optional(),
     userType: z.enum(["individual", "freelancer", "company"]).optional(),
@@ -276,6 +289,25 @@ const listAuthorsQuerySchema = z.object({
   }),
 });
 
+const emptyToUndefined = (val) =>
+  typeof val === "string" && val.trim() === "" ? undefined : val;
+
+const publicAuthorSlugParamSchema = z.object({
+  params: z.object({
+    slug: z.string().trim().min(1, "Author slug is required").max(120),
+  }),
+});
+
+const publicAuthorBlogsQuerySchema = z.object({
+  params: z.object({
+    slug: z.string().trim().min(1, "Author slug is required").max(120),
+  }),
+  query: z.object({
+    page: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).optional().default(1)),
+    limit: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(50).optional().default(12)),
+  }),
+});
+
 module.exports = {
   createUserSchema,
   createAuthorSchema,
@@ -285,4 +317,6 @@ module.exports = {
   userIdParamSchema,
   listUsersQuerySchema,
   listAuthorsQuerySchema,
+  publicAuthorSlugParamSchema,
+  publicAuthorBlogsQuerySchema,
 };

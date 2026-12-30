@@ -22,12 +22,14 @@ const submitAuthorEnquiry = asyncHandler(async (req, res) => {
 });
 
 const listAuthorEnquiries = asyncHandler(async (req, res) => {
-  const data = await listAuthorEnquiriesService(req.query);
+  const data = await listAuthorEnquiriesService(req.validatedData.query);
   return sendResponse(res, 200, data, "Author enquiries fetched successfully");
 });
 
 const getAuthorEnquiryDetails = asyncHandler(async (req, res) => {
-  const enquiry = await getAuthorEnquiryByIdService(req.params.id);
+  const enquiry = await getAuthorEnquiryByIdService(
+    req.validatedData.params.id
+  );
   return sendResponse(
     res,
     200,
@@ -38,7 +40,7 @@ const getAuthorEnquiryDetails = asyncHandler(async (req, res) => {
 
 const approveAuthorEnquiry = asyncHandler(async (req, res) => {
   const data = await approveAuthorEnquiryService(
-    req.params.id,
+    req.validatedData.params.id,
     req.validatedData.body,
     req.user
   );
@@ -52,7 +54,7 @@ const approveAuthorEnquiry = asyncHandler(async (req, res) => {
 
 const rejectAuthorEnquiry = asyncHandler(async (req, res) => {
   const enquiry = await rejectAuthorEnquiryService(
-    req.params.id,
+    req.validatedData.params.id,
     req.validatedData.body,
     req.user
   );

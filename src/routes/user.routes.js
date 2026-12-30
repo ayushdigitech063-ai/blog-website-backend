@@ -12,7 +12,7 @@ const {
   softDeleteUser,
   hardDeleteUser,
 } = require("../controllers/user.controller");
-const { protect } = require("../middlewares/auth.middleware");
+const { protectForRoles } = require("../middlewares/auth.middleware");
 const { authorizeRoles } = require("../middlewares/rbac.middleware");
 const { validate } = require("../middlewares/validate.middleware");
 const { uploadImage } = require("../middlewares/upload.middleware");
@@ -30,7 +30,10 @@ const { ROLES } = require("../constants/roles");
 
 const router = express.Router();
 
-router.use(protect, authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN));
+router.use(
+  protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
+  authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN)
+);
 
 // Internal Users (Admin & SEO Manager)
 router.post(

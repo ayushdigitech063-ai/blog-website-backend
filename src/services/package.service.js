@@ -62,6 +62,26 @@ const updatePackageService = async (id, payload, adminUser) => {
     throw createApiError(404, "Package not found");
   }
 
+  const nextPlanType = payload.planType ?? pkg.planType;
+  const nextBillingCycle = payload.billingCycle ?? pkg.billingCycle;
+
+  if (nextPlanType === "one_time" && nextBillingCycle !== "one_time") {
+    throw createApiError(
+      400,
+      "One-time packages must use 'one_time' billingCycle"
+    );
+  }
+  if (nextPlanType === "subscription" && nextBillingCycle === "one_time") {
+    throw createApiError(
+      400,
+      "Subscription packages must use 'monthly' or 'yearly' billingCycle"
+    );
+  }
+
+  if (nextPlanType === "one_time") {
+    payload.yearlyPrice = null;
+  }
+
   if (payload.slug) {
     payload.slug = await generateUniqueSlug(Package, payload.slug, pkg._id);
   }
@@ -88,10 +108,20 @@ const togglePackageStatusService = async (id, isActive, adminUser) => {
 };
 
 const deletePackageService = async (id) => {
-  const pkg = await Package.findByIdAndDelete(id);
+  const pkg = await Package.findById(id);
   if (!pkg) {
     throw createApiError(404, "Package not found");
   }
+
+  const isReferenced = await AuthorPackageHistory.exists({ package: id });
+  if (isReferenced) {
+    throw createApiError(
+      409,
+      "Cannot delete package because it is referenced in author purchase history. Deactivate it instead."
+    );
+  }
+
+  await pkg.deleteOne();
   return pkg;
 };
 
@@ -135,6 +165,76 @@ const getAuthorQuotaService = async (authorId) => {
   };
 };
 
+// --- Bulk Author Quota Summary (avoids N+1 queries in listAuthorsService) ---
+const getBulkAuthorQuotasService = async (authorIds = []) => {
+  const quotaMap = new Map();
+  if (!Array.isArray(authorIds) || authorIds.length === 0) {
+    return quotaMap;
+  }
+
+  const now = new Date();
+  await AuthorPackageHistory.updateMany(
+    {
+      author: { $in: authorIds },
+      planType: "subscription",
+      status: "active",
+      endDate: { $lte: now },
+    },
+    {
+      $set: {
+        status: "expired",
+        remainingCredits: 0,
+      },
+    }
+  );
+
+  const activeBuckets = await AuthorPackageHistory.find({
+    author: { $in: authorIds },
+    status: "active",
+    remainingCredits: { $gt: 0 },
+  })
+    .sort({ planType: 1, endDate: 1, createdAt: 1 })
+    .lean();
+
+  const bucketsByAuthor = new Map();
+  for (const b of activeBuckets) {
+    const key = String(b.author);
+    if (!bucketsByAuthor.has(key)) bucketsByAuthor.set(key, []);
+    bucketsByAuthor.get(key).push(b);
+  }
+
+  for (const id of authorIds) {
+    const key = String(id);
+    const buckets = bucketsByAuthor.get(key) || [];
+    const oneTimeCredits = buckets
+      .filter((b) => b.planType === "one_time")
+      .reduce((sum, b) => sum + b.remainingCredits, 0);
+    const subscriptionCredits = buckets
+      .filter((b) => b.planType === "subscription")
+      .reduce((sum, b) => sum + b.remainingCredits, 0);
+    const availablePostCredits = oneTimeCredits + subscriptionCredits;
+
+    quotaMap.set(key, {
+      availablePostCredits,
+      oneTimeCredits,
+      subscriptionCredits,
+      canPost: availablePostCredits > 0,
+      activeBuckets: buckets.map((b) => ({
+        _id: b._id,
+        packageName: b.packageNameSnapshot,
+        planType: b.planType,
+        billingCycle: b.billingCycle,
+        remainingCredits: b.remainingCredits,
+        totalCredits: b.totalCredits,
+        startDate: b.startDate,
+        endDate: b.endDate,
+      })),
+    });
+  }
+
+  return quotaMap;
+};
+
 // --- Assign / Upgrade / Add-On Package to Author ---
 const assignPackageToAuthorService = async (payload, adminUser) => {
   await syncExpiredBucketsForAuthor(payload.authorId);
@@ -149,7 +249,14 @@ const assignPackageToAuthorService = async (payload, adminUser) => {
   ]);
 
   if (!author) throw createApiError(404, "Author account not found");
+  if (!author.isActive) {
+    throw createApiError(400, "Cannot assign a package to a deactivated author");
+  }
+
   if (!pkg) throw createApiError(404, "Package not found");
+  if (!pkg.isActive) {
+    throw createApiError(400, "Cannot assign an inactive package");
+  }
 
   const now = new Date();
   const billingCycle = payload.billingCycle || pkg.billingCycle || "one_time";
@@ -219,10 +326,20 @@ const assignPackageToAuthorService = async (payload, adminUser) => {
   const quota = await getAuthorQuotaService(author._id);
   return { bucket, quota };
 };
-
 // --- Full Author History (Admin) ---
 const getAuthorPackageHistoryService = async (authorId) => {
+  const authorExists = await User.exists({
+    _id: authorId,
+    role: ROLES.AUTHOR,
+    isDeleted: { $ne: true },
+  });
+
+  if (!authorExists) {
+    throw createApiError(404, "Author account not found");
+  }
+
   await syncExpiredBucketsForAuthor(authorId);
+
   return AuthorPackageHistory.find({ author: authorId })
     .sort({ createdAt: -1 })
     .populate("package", "name slug planType")
@@ -269,33 +386,35 @@ const consumeAuthorCreditAtomic = async (authorId) => {
   }
 
   if (bucket.remainingCredits === 0) {
-    await AuthorPackageHistory.findByIdAndUpdate(bucket._id, {
-      $set: { status: "exhausted" },
-    });
+    await AuthorPackageHistory.findOneAndUpdate(
+      { _id: bucket._id, remainingCredits: 0 },
+      { $set: { status: "exhausted" } }
+    );
   }
 
   return bucket._id;
 };
 
-// --- Refund Credit if Blog.create Fails ---
+// --- Refund Credit if Blog.create Fails (Atomic) ---
 const refundAuthorCredit = async (bucketId) => {
-  if (!bucketId) return;
+  if (!bucketId) return null;
   const now = new Date();
-  const bucket = await AuthorPackageHistory.findById(bucketId);
-  if (!bucket) return;
 
-  if (
-    bucket.planType === "subscription" &&
-    bucket.endDate &&
-    bucket.endDate <= now
-  ) {
-    return;
-  }
-
-  bucket.remainingCredits += 1;
-  bucket.usedCredits = Math.max(0, bucket.usedCredits - 1);
-  bucket.status = "active";
-  await bucket.save();
+  return AuthorPackageHistory.findOneAndUpdate(
+    {
+      _id: bucketId,
+      usedCredits: { $gt: 0 },
+      $or: [
+        { planType: "one_time" },
+        { planType: "subscription", endDate: { $gt: now } },
+      ],
+    },
+    {
+      $inc: { remainingCredits: 1, usedCredits: -1 },
+      $set: { status: "active" },
+    },
+    { new: true }
+  );
 };
 
 module.exports = {
@@ -307,6 +426,7 @@ module.exports = {
   togglePackageStatusService,
   deletePackageService,
   getAuthorQuotaService,
+  getBulkAuthorQuotasService,
   assignPackageToAuthorService,
   getAuthorPackageHistoryService,
   consumeAuthorCreditAtomic,

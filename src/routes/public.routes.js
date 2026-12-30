@@ -1,15 +1,24 @@
 const express = require("express");
+const { validate } = require("../middlewares/validate.middleware");
+const {
+  listSubCategoriesQuerySchema,
+} = require("../validations/subCategory.validation");
+const {
+  publicAuthorSlugParamSchema,
+  publicAuthorBlogsQuerySchema,
+} = require("../validations/user.validation");
 const {
   getNavbarCategories,
   getPublicCategories,
 } = require("../controllers/category.controller");
+const {
+  getPublicSubCategories,
+} = require("../controllers/subCategory.controller"); // <-- Optional
 
 const {
-  // ...existing imports
   getPublicAuthorProfile,
   getPublicAuthorBlogs,
 } = require("../controllers/user.controller");
-
 
 const router = express.Router();
 
@@ -17,12 +26,23 @@ const router = express.Router();
 router.get("/categories/navbar", getNavbarCategories);
 router.get("/categories", getPublicCategories);
 
-// Aage aane wali saari Public APIs yahin add hongi:
-// router.post("/blogs/guest-submit", ...);
-// router.get("/blogs", ...);
-// router.get("/blogs/:slug", ...);
-// router.post("/newsletter/subscribe", ...);
+// Optional: Standalone Public Subcategories (?category=<idOrSlug>)
+router.get(
+  "/subcategories",
+  validate(listSubCategoriesQuerySchema),
+  getPublicSubCategories
+);
 
-router.get("/authors/:slug", getPublicAuthorProfile);
-router.get("/authors/:slug/blogs", getPublicAuthorBlogs);
+// Public Author Routes
+router.get(
+  "/authors/:slug",
+  validate(publicAuthorSlugParamSchema),
+  getPublicAuthorProfile
+);
+router.get(
+  "/authors/:slug/blogs",
+  validate(publicAuthorBlogsQuerySchema),
+  getPublicAuthorBlogs
+);
+
 module.exports = router;

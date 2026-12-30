@@ -18,6 +18,7 @@ const categoryItemSchema = new mongoose.Schema(
     subcategories: [
       {
         type: mongoose.Schema.Types.ObjectId,
+        ref: "SubCategory",
       },
     ],
   },
@@ -113,9 +114,19 @@ const blogSchema = new mongoose.Schema(
       index: true,
     },
     guestAuthor: {
-      name: { type: String, trim: true, default: "" },
+      showDetails: { type: Boolean, default: false },
+      showEmail: { type: Boolean, default: false },
+      showPhone: { type: Boolean, default: false },
+      name: { type: String, trim: true, default: "Guest User" },
       email: { type: String, lowercase: true, trim: true, default: "" },
       phone: { type: String, trim: true, default: "" },
+      socialProfiles: {
+        linkedin: { type: String, trim: true, default: "" },
+        twitter: { type: String, trim: true, default: "" },
+        instagram: { type: String, trim: true, default: "" },
+        facebook: { type: String, trim: true, default: "" },
+        website: { type: String, trim: true, default: "" },
+      },
     },
 
     // Source Tracking

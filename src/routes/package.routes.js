@@ -1,5 +1,5 @@
 const express = require("express");
-const { protect } = require("../middlewares/auth.middleware");
+const { protectForRoles } = require("../middlewares/auth.middleware");
 const { authorizeRoles } = require("../middlewares/rbac.middleware");
 const { validate } = require("../middlewares/validate.middleware");
 const { ROLES } = require("../constants/roles");
@@ -7,6 +7,8 @@ const {
   createPackageSchema,
   updatePackageSchema,
   togglePackageStatusSchema,
+  packageIdParamSchema,
+  authorIdParamSchema,
   assignPackageSchema,
 } = require("../validations/package.validation");
 const {
@@ -27,55 +29,62 @@ const router = express.Router();
 router.get("/public", getPublicPackages);
 
 // Author Dashboard Quota
-router.get("/my-quota", protect, authorizeRoles(ROLES.AUTHOR), getMyQuota);
+router.get(
+  "/my-quota",
+  protectForRoles(ROLES.AUTHOR),
+  authorizeRoles(ROLES.AUTHOR),
+  getMyQuota
+);
 
 // Admin & Super Admin: Package CRUD
 router.post(
   "/create",
-  protect,
+  protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   validate(createPackageSchema),
   createPackage
 );
 router.get(
   "/admin/list",
-  protect,
+  protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   listAdminPackages
 );
 router.patch(
   "/update/:id",
-  protect,
+  protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   validate(updatePackageSchema),
   updatePackage
 );
 router.patch(
   "/status/:id",
-  protect,
+  protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   validate(togglePackageStatusSchema),
   togglePackageStatus
 );
 router.delete(
   "/delete/:id",
-  protect,
+  protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
+  validate(packageIdParamSchema),
   deletePackage
 );
 
 // Admin & Super Admin: Assign / Upgrade / Add-On Package to Author
 router.post(
   "/assign",
-  protect,
+  protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   validate(assignPackageSchema),
   assignPackageToAuthor
 );
 router.get(
   "/history/:authorId",
-  protect,
+  protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
+  validate(authorIdParamSchema),
   getAuthorPackageHistory
 );
 

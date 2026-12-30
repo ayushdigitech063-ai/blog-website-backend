@@ -1,6 +1,7 @@
 const { Blog } = require("../models/Blog.model");
 const { User } = require("../models/User.model");
 const { Category } = require("../models/Category.model");
+const { SubCategory } = require("../models/SubCategory.model");
 const { ROLES } = require("../constants/roles");
 const { createApiError } = require("../utils/ApiError");
 const {
@@ -20,17 +21,105 @@ const {
 
 const objectIdRegex = /^[0-9a-fA-F]{24}$/;
 
+const PUBLIC_AUTHOR_FIELDS = "name slug avatar bio socialLinks";
+const INTERNAL_USER_FIELDS = "name slug email role avatar bio socialLinks";
+
+const escapeRegex = (str = "") =>
+  String(str)
+    .slice(0, 100)
+    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+
+const getActiveAuthorIds = async () => {
+  return User.find({
+    isActive: true,
+    isDeleted: { $ne: true },
+  }).distinct("_id");
+};
+
+const sanitizePublicBlog = (doc) => {
+  if (!doc) return null;
+  const formatted = formatCategoriesInDoc(doc);
+  const copy =
+    typeof formatted.toObject === "function"
+      ? formatted.toObject()
+      : { ...formatted };
+
+  delete copy.createdBy;
+  delete copy.updatedBy;
+  delete copy.guestEnquiryId;
+
+  if (copy.authorType === "guest") {
+    const rawGuest = copy.guestAuthor || {};
+    const publicGuest = {
+      name:
+        rawGuest.showDetails === true && rawGuest.name?.trim()
+          ? rawGuest.name.trim()
+          : "Guest User",
+    };
+
+    if (rawGuest.showDetails === true && rawGuest.socialProfiles) {
+      publicGuest.socialProfiles = {
+        linkedin: rawGuest.socialProfiles.linkedin || "",
+        twitter: rawGuest.socialProfiles.twitter || "",
+        instagram: rawGuest.socialProfiles.instagram || "",
+        facebook: rawGuest.socialProfiles.facebook || "",
+        website: rawGuest.socialProfiles.website || "",
+      };
+    }
+
+    if (rawGuest.showEmail === true && rawGuest.email) {
+      publicGuest.email = rawGuest.email;
+    }
+
+    if (rawGuest.showPhone === true && rawGuest.phone) {
+      publicGuest.phone = rawGuest.phone;
+    }
+
+    copy.guestAuthor = publicGuest;
+  } else {
+    delete copy.guestAuthor;
+  }
+
+  return copy;
+};
+
 const createBlogService = async (payload, file, currentUser) => {
   const validatedCategories = await validateCategorySelections(
     payload.categories
   );
 
+  let authorType = "user";
+  let author = currentUser._id;
+
+  if (
+    [ROLES.SUPER_ADMIN, ROLES.ADMIN].includes(currentUser.role) &&
+    payload.authorId
+  ) {
+
+    const targetUser = await User.findOne({
+      _id: payload.authorId,
+      isDeleted: { $ne: true },
+      isActive: true,
+    });
+    if (!targetUser) {
+      throw createApiError(
+        404,
+        "Selected author user not found or is deactivated"
+      );
+    }
+    author = targetUser._id;
+  }
+
   let featuredImage;
+  let newlyUploadedPublicId = null;
+
   if (file) {
     const uploaded = await uploadBufferToCloudinary(
       file.buffer,
       "blogs/featured"
     );
+    newlyUploadedPublicId = uploaded.publicId;
     featuredImage = {
       url: uploaded.url,
       publicId: uploaded.publicId,
@@ -56,33 +145,19 @@ const createBlogService = async (payload, file, currentUser) => {
     payload.shortDescription.split(" ").slice(0, 7).join(" ");
   const slug = await generateUniqueSlug(Blog, rawSlugSource);
 
-  let authorType = "user";
-  let author = currentUser._id;
-
-  if (
-    [ROLES.SUPER_ADMIN, ROLES.ADMIN].includes(currentUser.role) &&
-    payload.authorId
-  ) {
-    const targetUser = await User.findOne({
-      _id: payload.authorId,
-      isDeleted: { $ne: true },
-    });
-    if (!targetUser) {
-      throw createApiError(404, "Selected author user not found");
-    }
-    author = targetUser._id;
-  }
-
   const status = payload.status || "draft";
+  const finalMetaTitle = (payload.metaTitle || payload.title || "")
+    .slice(0, 70)
+    .trim();
 
-  // Deduct 1 credit atomically ONLY for Authors (after all validations & image upload pass)
   let consumedBucketId = null;
-  if (currentUser.role === ROLES.AUTHOR) {
-    consumedBucketId = await consumeAuthorCreditAtomic(currentUser._id);
-  }
-
   let blog;
+
   try {
+    if (currentUser.role === ROLES.AUTHOR) {
+      consumedBucketId = await consumeAuthorCreditAtomic(currentUser._id);
+    }
+
     blog = await Blog.create({
       title: payload.title,
       slug,
@@ -91,7 +166,7 @@ const createBlogService = async (payload, file, currentUser) => {
       content: payload.content,
       featuredImage,
       contentImages,
-      metaTitle: payload.metaTitle || payload.title,
+      metaTitle: finalMetaTitle,
       focusKeyword: payload.focusKeyword || "",
       secondaryKeywords: payload.secondaryKeywords || [],
       metaDescription: payload.metaDescription || "",
@@ -105,36 +180,59 @@ const createBlogService = async (payload, file, currentUser) => {
       updatedBy: currentUser._id,
     });
   } catch (error) {
-    // Refund credit if Blog.create() fails
     if (consumedBucketId) {
       await refundAuthorCredit(consumedBucketId);
+    }
+    if (newlyUploadedPublicId) {
+      await deleteFromCloudinary(newlyUploadedPublicId);
     }
     throw error;
   }
 
   const populated = await Blog.findById(blog._id)
-    .populate("categories.category", "name slug seoMeta subCategories")
-    .populate("author", "name email role avatar bio socialLinks")
+    .populate("categories.category", "name slug seoMeta")
+    .populate("categories.subcategories", "name slug seoMeta")
+    .populate("author", INTERNAL_USER_FIELDS)
     .populate("createdBy", "name email role");
 
   return formatCategoriesInDoc(populated);
 };
 
 const listBlogsService = async (query = {}, currentUser = null) => {
+  const isPublic = !currentUser;
   const page = Math.max(1, Number(query.page) || 1);
   const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
   const skip = (page - 1) * limit;
 
   const filter = { isDeleted: { $ne: true } };
 
-  if (!currentUser) {
+  const isPrivileged =
+    currentUser &&
+    [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SEO_MANAGER].includes(
+      currentUser.role
+    );
+
+  if (isPublic) {
     filter.status = "published";
+   
+    const activeAuthorIds = await getActiveAuthorIds();
+    filter.$and = [
+      ...(filter.$and || []),
+      {
+        $or: [
+          { authorType: "guest" },
+          { authorType: "user", author: { $in: activeAuthorIds } },
+        ],
+      },
+    ];
   } else if (currentUser.role === ROLES.AUTHOR) {
     filter.authorType = "user";
     filter.author = currentUser._id;
   }
 
-  if (query.status && currentUser) filter.status = query.status;
+  if (query.status && currentUser) {
+    filter.status = query.status;
+  }
 
   // Support both Category ObjectId and Slug
   if (query.category) {
@@ -164,16 +262,12 @@ const listBlogsService = async (query = {}, currentUser = null) => {
       filter["categories.subcategories"] = query.subcategory;
     } else {
       const subSlug = query.subcategory.toLowerCase().trim();
-      const cat = await Category.findOne({
-        "subCategories.slug": subSlug,
+      const matchedSub = await SubCategory.findOne({
+        slug: subSlug,
         isActive: true,
       })
-        .select("subCategories")
+        .select("_id")
         .lean();
-
-      const matchedSub = cat?.subCategories?.find(
-        (sub) => sub.slug === subSlug && sub.isActive
-      );
 
       if (!matchedSub) {
         return {
@@ -185,34 +279,51 @@ const listBlogsService = async (query = {}, currentUser = null) => {
     }
   }
 
-  if (query.authorId) {
+  if (query.authorId && (isPublic || isPrivileged)) {
     filter.authorType = "user";
     filter.author = query.authorId;
   }
 
   if (query.search) {
-    filter.$or = [
-      { title: { $regex: query.search, $options: "i" } },
-      { metaTitle: { $regex: query.search, $options: "i" } },
-      { focusKeyword: { $regex: query.search, $options: "i" } },
-      { secondaryKeywords: { $regex: query.search, $options: "i" } },
-      { shortDescription: { $regex: query.search, $options: "i" } },
-    ];
+    const safeSearch = escapeRegex(query.search.trim());
+    if (safeSearch) {
+      filter.$or = [
+        { title: { $regex: safeSearch, $options: "i" } },
+        { metaTitle: { $regex: safeSearch, $options: "i" } },
+        { focusKeyword: { $regex: safeSearch, $options: "i" } },
+        { secondaryKeywords: { $regex: safeSearch, $options: "i" } },
+        { shortDescription: { $regex: safeSearch, $options: "i" } },
+      ];
+    }
+  }
+
+  let listQuery = Blog.find(filter)
+    .sort({ createdAt: -1 })
+    .skip(skip)
+    .limit(limit)
+    .populate("categories.category", "name slug seoMeta")
+    .populate("categories.subcategories", "name slug seoMeta");
+
+  if (isPublic) {
+    // Email/phone are filtered safely inside sanitizePublicBlog based on showEmail/showPhone flags
+    listQuery = listQuery
+      .select("-createdBy -updatedBy -guestEnquiryId")
+      .populate("author", PUBLIC_AUTHOR_FIELDS);
+  } else {
+    listQuery = listQuery
+      .populate("author", INTERNAL_USER_FIELDS)
+      .populate("createdBy", "name email role");
   }
 
   const [blogs, total] = await Promise.all([
-    Blog.find(filter)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .populate("categories.category", "name slug seoMeta subCategories")
-      .populate("author", "name email role avatar bio socialLinks")
-      .populate("createdBy", "name email role"),
+    listQuery.lean(),
     Blog.countDocuments(filter),
   ]);
 
   return {
-    blogs: blogs.map(formatCategoriesInDoc),
+    blogs: blogs.map((doc) =>
+      isPublic ? sanitizePublicBlog(doc) : formatCategoriesInDoc(doc)
+    ),
     pagination: {
       total,
       page,
@@ -222,20 +333,64 @@ const listBlogsService = async (query = {}, currentUser = null) => {
   };
 };
 
-const getBlogByIdOrSlugService = async (identifier) => {
+// Dedicated Public Blog Detail Service (no drafts, conditional guest PII)
+const getPublicBlogByIdOrSlugService = async (identifier) => {
   const isObjectId = objectIdRegex.test(identifier);
-  const query = isObjectId ? { _id: identifier } : { slug: identifier };
-  query.isDeleted = { $ne: true };
+  const filter = {
+    ...(isObjectId ? { _id: identifier } : { slug: identifier }),
+    status: "published",
+    isDeleted: { $ne: true },
+  };
 
-  const blog = await Blog.findOne(query)
-    .populate("categories.category", "name slug seoMeta subCategories")
-    .populate("author", "name email role avatar bio socialLinks")
+  const blog = await Blog.findOne(filter)
+    .select("-createdBy -updatedBy -guestEnquiryId")
+    .populate("categories.category", "name slug seoMeta")
+    .populate("categories.subcategories", "name slug seoMeta")
+    .populate({
+      path: "author",
+      match: { isActive: true, isDeleted: { $ne: true } },
+      select: PUBLIC_AUTHOR_FIELDS,
+    })
+    .lean();
+
+  // ✅ Return 404 if blog doesn't exist or its registered author is deactivated/deleted
+  if (!blog || (blog.authorType === "user" && !blog.author)) {
+    throw createApiError(404, "Blog not found");
+  }
+
+  return sanitizePublicBlog(blog);
+};
+
+// Protected Blog Detail Service (with Author ownership check)
+const getBlogByIdOrSlugService = async (identifier, currentUser) => {
+  const isObjectId = objectIdRegex.test(identifier);
+  const filter = {
+    ...(isObjectId ? { _id: identifier } : { slug: identifier }),
+    isDeleted: { $ne: true },
+  };
+
+  const blog = await Blog.findOne(filter)
+    .populate("categories.category", "name slug seoMeta")
+    .populate("categories.subcategories", "name slug seoMeta")
+    .populate("author", INTERNAL_USER_FIELDS)
     .populate("createdBy", "name email role")
     .populate("updatedBy", "name email role");
 
   if (!blog) {
     throw createApiError(404, "Blog not found");
   }
+
+  if (currentUser?.role === ROLES.AUTHOR) {
+    const isOwner =
+      blog.authorType === "user" &&
+      blog.author &&
+      String(blog.author._id || blog.author) === String(currentUser._id);
+
+    if (!isOwner) {
+      throw createApiError(403, "You do not have permission to view this blog");
+    }
+  }
+
   return formatCategoriesInDoc(blog);
 };
 
@@ -259,13 +414,39 @@ const updateBlogService = async (blogId, updates = {}, file, currentUser) => {
     blog.categories = await validateCategorySelections(updates.categories);
   }
 
+  if ([ROLES.SUPER_ADMIN, ROLES.ADMIN].includes(currentUser.role)) {
+    if (updates.authorType === "guest") {
+      blog.authorType = "guest";
+      blog.author = null;
+    } else if (updates.authorId) {
+   
+      const targetUser = await User.findOne({
+        _id: updates.authorId,
+        isDeleted: { $ne: true },
+        isActive: true,
+      });
+      if (!targetUser) {
+        throw createApiError(
+          404,
+          "Selected author user not found or is deactivated"
+        );
+      }
+      blog.authorType = "user";
+      blog.author = targetUser._id;
+    }
+  }
+
+  let oldPublicIdToDelete = null;
+  let newlyUploadedPublicId = null;
+
   if (file) {
     const uploaded = await uploadBufferToCloudinary(
       file.buffer,
       "blogs/featured"
     );
+    newlyUploadedPublicId = uploaded.publicId;
     if (blog.featuredImage?.publicId) {
-      await deleteFromCloudinary(blog.featuredImage.publicId);
+      oldPublicIdToDelete = blog.featuredImage.publicId;
     }
     blog.featuredImage = {
       url: uploaded.url,
@@ -275,7 +456,7 @@ const updateBlogService = async (blogId, updates = {}, file, currentUser) => {
     };
   } else if (updates.featuredImageUrl) {
     if (blog.featuredImage?.publicId) {
-      await deleteFromCloudinary(blog.featuredImage.publicId);
+      oldPublicIdToDelete = blog.featuredImage.publicId;
     }
     blog.featuredImage = {
       url: updates.featuredImageUrl,
@@ -323,29 +504,25 @@ const updateBlogService = async (blogId, updates = {}, file, currentUser) => {
     }
   }
 
-  if ([ROLES.SUPER_ADMIN, ROLES.ADMIN].includes(currentUser.role)) {
-    if (updates.authorType === "guest") {
-      blog.authorType = "guest";
-      blog.author = null;
-    } else if (updates.authorId) {
-      const targetUser = await User.findOne({
-        _id: updates.authorId,
-        isDeleted: { $ne: true },
-      });
-      if (!targetUser) {
-        throw createApiError(404, "Selected author user not found");
-      }
-      blog.authorType = "user";
-      blog.author = targetUser._id;
+  blog.updatedBy = currentUser._id;
+
+  try {
+    await blog.save();
+  } catch (error) {
+    if (newlyUploadedPublicId) {
+      await deleteFromCloudinary(newlyUploadedPublicId);
     }
+    throw error;
   }
 
-  blog.updatedBy = currentUser._id;
-  await blog.save();
+  if (oldPublicIdToDelete) {
+    await deleteFromCloudinary(oldPublicIdToDelete);
+  }
 
   const populated = await Blog.findById(blog._id)
-    .populate("categories.category", "name slug seoMeta subCategories")
-    .populate("author", "name email role avatar bio socialLinks")
+    .populate("categories.category", "name slug seoMeta")
+    .populate("categories.subcategories", "name slug seoMeta")
+    .populate("author", INTERNAL_USER_FIELDS)
     .populate("createdBy", "name email role")
     .populate("updatedBy", "name email role");
 
@@ -369,9 +546,14 @@ const softDeleteBlogService = async (blogId, currentUser) => {
 const getLatestBlogsService = async (query = {}) => {
   const limit = Math.min(20, Math.max(1, Number(query.limit) || 6));
 
+  const activeAuthorIds = await getActiveAuthorIds();
   const filter = {
     status: "published",
     isDeleted: { $ne: true },
+    $or: [
+      { authorType: "guest" },
+      { authorType: "user", author: { $in: activeAuthorIds } },
+    ],
   };
 
   if (query.excludeSlug) {
@@ -398,10 +580,11 @@ const getLatestBlogsService = async (query = {}) => {
     .sort({ publishedAt: -1, createdAt: -1 })
     .limit(limit)
     .select(
-      "title metaTitle slug shortDescription featuredImage categories authorType author guestAuthor.name publishedAt"
+      "title metaTitle slug shortDescription featuredImage categories authorType author guestAuthor.showDetails guestAuthor.name publishedAt"
     )
-    .populate("categories.category", "name slug seoMeta subCategories")
-    .populate("author", "name role avatar")
+    .populate("categories.category", "name slug seoMeta")
+    .populate("categories.subcategories", "name slug seoMeta")
+    .populate("author", "name slug role avatar")
     .lean();
 
   return blogs.map((doc) => {
@@ -411,12 +594,17 @@ const getLatestBlogsService = async (query = {}) => {
       formatted.authorType === "guest" || !formatted.author
         ? {
             type: "guest",
-            name: "Guest Author",
+            name:
+              formatted.guestAuthor?.showDetails === true &&
+              formatted.guestAuthor?.name?.trim()
+                ? formatted.guestAuthor.name.trim()
+                : "Guest User",
             avatar: "",
           }
         : {
             type: "user",
             name: formatted.author.name || "Team",
+            slug: formatted.author.slug || "",
             avatar: formatted.author.avatar || "",
           };
 
@@ -439,6 +627,7 @@ const getLatestBlogsService = async (query = {}) => {
 module.exports = {
   createBlogService,
   listBlogsService,
+  getPublicBlogByIdOrSlugService,
   getBlogByIdOrSlugService,
   updateBlogService,
   softDeleteBlogService,

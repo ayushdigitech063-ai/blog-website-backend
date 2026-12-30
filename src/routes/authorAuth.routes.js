@@ -5,7 +5,7 @@ const {
   getCurrentAdmin,
   logoutAdmin,
 } = require("../controllers/adminAuth.controller");
-const { protect } = require("../middlewares/auth.middleware");
+const { protectForRoles } = require("../middlewares/auth.middleware");
 const { authorizeRoles } = require("../middlewares/rbac.middleware");
 const { validate } = require("../middlewares/validate.middleware");
 const {
@@ -22,7 +22,7 @@ router.post(
   validate(refreshTokenSchema),
   refreshAuthorToken
 );
-router.get("/me", protect, authorizeRoles(ROLES.AUTHOR), getCurrentAdmin);
-router.post("/logout", protect, authorizeRoles(ROLES.AUTHOR), logoutAdmin);
+router.get("/me", protectForRoles(ROLES.AUTHOR), authorizeRoles(ROLES.AUTHOR), getCurrentAdmin);
+router.post("/logout", protectForRoles(ROLES.AUTHOR), authorizeRoles(ROLES.AUTHOR), logoutAdmin);
 
 module.exports = router;

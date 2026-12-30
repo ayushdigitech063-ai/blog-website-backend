@@ -1,6 +1,6 @@
 const express = require("express");
 const { validate } = require("../middlewares/validate.middleware");
-const { protect } = require("../middlewares/auth.middleware");
+const { protectForRoles } = require("../middlewares/auth.middleware");
 const { authorizeRoles } = require("../middlewares/rbac.middleware");
 const { ROLES } = require("../constants/roles");
 const { updateSiteInfoSchema } = require("../validations/siteInfo.validation");
@@ -18,13 +18,13 @@ router.get("/public", getPublicSiteInfo);
 //  Super Admin only
 router.get(
   "/admin",
-  protect,
+  protectForRoles(ROLES.SUPER_ADMIN),
   authorizeRoles(ROLES.SUPER_ADMIN),
   getAdminSiteInfo
 );
 router.patch(
   "/admin",
-  protect,
+  protectForRoles(ROLES.SUPER_ADMIN),
   authorizeRoles(ROLES.SUPER_ADMIN),
   validate(updateSiteInfoSchema),
   updateSiteInfo

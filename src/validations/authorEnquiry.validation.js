@@ -128,7 +128,15 @@ const submitAuthorEnquirySchema = z.object({
     }),
 });
 
+const objectIdRegex = /^[0-9a-fA-F]{24}$/;
+
+const emptyToUndefined = (val) =>
+  typeof val === "string" && val.trim() === "" ? undefined : val;
+
 const approveAuthorEnquirySchema = z.object({
+  params: z.object({
+    id: z.string().regex(objectIdRegex, "Invalid enquiry ID"),
+  }),
   body: z.object({
     password: z
       .string()
@@ -138,6 +146,9 @@ const approveAuthorEnquirySchema = z.object({
 });
 
 const rejectAuthorEnquirySchema = z.object({
+  params: z.object({
+    id: z.string().regex(objectIdRegex, "Invalid enquiry ID"),
+  }),
   body: z.object({
     rejectionReason: z
       .string()
@@ -146,8 +157,26 @@ const rejectAuthorEnquirySchema = z.object({
   }),
 });
 
+const authorEnquiryIdParamSchema = z.object({
+  params: z.object({
+    id: z.string().regex(objectIdRegex, "Invalid enquiry ID"),
+  }),
+});
+
+const listAuthorEnquiriesQuerySchema = z.object({
+  query: z.object({
+    page: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).optional().default(1)),
+    limit: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(100).optional().default(20)),
+    status: z.preprocess(emptyToUndefined, z.enum(["pending", "approved", "rejected"]).optional()),
+    userType: z.preprocess(emptyToUndefined, z.enum(["individual", "freelancer", "company"]).optional()),
+    search: z.preprocess(emptyToUndefined, z.string().trim().optional()),
+  }),
+});
+
 module.exports = {
   submitAuthorEnquirySchema,
   approveAuthorEnquirySchema,
   rejectAuthorEnquirySchema,
+  authorEnquiryIdParamSchema,
+  listAuthorEnquiriesQuerySchema,
 };

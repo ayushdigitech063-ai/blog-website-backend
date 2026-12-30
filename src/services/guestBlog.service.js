@@ -1,6 +1,7 @@
 const { GuestBlogEnquiry } = require("../models/GuestBlogEnquiry.model");
 const { Blog } = require("../models/Blog.model");
 const { User } = require("../models/User.model");
+const { ROLES } = require("../constants/roles");
 const { createApiError } = require("../utils/ApiError");
 const {
   uploadBufferToCloudinary,
@@ -12,6 +13,25 @@ const {
   validateCategorySelections,
   formatCategoriesInDoc,
 } = require("../utils/categoryHelper");
+
+const ALLOWED_GUEST_BLOG_AUTHOR_ROLES = [
+  ROLES.SUPER_ADMIN,
+  ROLES.ADMIN,
+  ROLES.SEO_MANAGER,
+];
+
+const EMPTY_SOCIAL_PROFILES = {
+  linkedin: "",
+  twitter: "",
+  instagram: "",
+  facebook: "",
+  website: "",
+};
+
+const escapeRegex = (str = "") =>
+  String(str)
+    .slice(0, 100)
+    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const resolveFeaturedImage = async ({ file, url, altText, sizeOption }) => {
   if (file) {
@@ -52,31 +72,39 @@ const submitGuestBlogService = async (payload, file) => {
   });
 
   const contentImages = extractContentImages(payload.content);
+  const finalMetaTitle = (payload.metaTitle || "").slice(0, 70).trim();
 
-  const enquiry = await GuestBlogEnquiry.create({
-    name: payload.name,
-    email: payload.email,
-    phone: payload.phone,
-    title: payload.title || payload.metaTitle || "",
-    categories: validatedCategories,
-    shortDescription: payload.shortDescription,
-    content: payload.content,
-    featuredImage,
-    contentImages,
-    metaTitle: payload.metaTitle || "",
-    focusKeyword: payload.focusKeyword || "",
-    secondaryKeywords: payload.secondaryKeywords || [],
-    suggestedSlug: payload.suggestedSlug || "",
-    metaDescription: payload.metaDescription || "",
-    faqs: payload.faqs || [],
-    agreedToTerms: true,
-    status: "pending",
-  });
+  let enquiry;
+  try {
+    enquiry = await GuestBlogEnquiry.create({
+      name: payload.name,
+      email: payload.email,
+      phone: payload.phone,
+      title: payload.title || finalMetaTitle || "",
+      categories: validatedCategories,
+      shortDescription: payload.shortDescription,
+      content: payload.content,
+      featuredImage,
+      contentImages,
+      metaTitle: finalMetaTitle,
+      focusKeyword: payload.focusKeyword || "",
+      secondaryKeywords: payload.secondaryKeywords || [],
+      suggestedSlug: payload.suggestedSlug || "",
+      metaDescription: payload.metaDescription || "",
+      faqs: payload.faqs || [],
+      agreedToTerms: true,
+      status: "pending",
+    });
+  } catch (error) {
+    if (featuredImage.publicId) {
+      await deleteFromCloudinary(featuredImage.publicId).catch(() => {});
+    }
+    throw error;
+  }
 
-  const populated = await GuestBlogEnquiry.findById(enquiry._id).populate(
-    "categories.category",
-    "name slug seoMeta subCategories"
-  );
+  const populated = await GuestBlogEnquiry.findById(enquiry._id)
+    .populate("categories.category", "name slug seoMeta")
+    .populate("categories.subcategories", "name slug seoMeta");
 
   return formatCategoriesInDoc(populated);
 };
@@ -91,15 +119,18 @@ const listGuestBlogEnquiriesService = async (query = {}) => {
   if (query.category) filter["categories.category"] = query.category;
   if (query.subcategory) filter["categories.subcategories"] = query.subcategory;
   if (query.search) {
-    filter.$or = [
-      { name: { $regex: query.search, $options: "i" } },
-      { email: { $regex: query.search, $options: "i" } },
-      { title: { $regex: query.search, $options: "i" } },
-      { metaTitle: { $regex: query.search, $options: "i" } },
-      { focusKeyword: { $regex: query.search, $options: "i" } },
-      { secondaryKeywords: { $regex: query.search, $options: "i" } },
-      { shortDescription: { $regex: query.search, $options: "i" } },
-    ];
+    const safeSearch = escapeRegex(query.search.trim());
+    if (safeSearch) {
+      filter.$or = [
+        { name: { $regex: safeSearch, $options: "i" } },
+        { email: { $regex: safeSearch, $options: "i" } },
+        { title: { $regex: safeSearch, $options: "i" } },
+        { metaTitle: { $regex: safeSearch, $options: "i" } },
+        { focusKeyword: { $regex: safeSearch, $options: "i" } },
+        { secondaryKeywords: { $regex: safeSearch, $options: "i" } },
+        { shortDescription: { $regex: safeSearch, $options: "i" } },
+      ];
+    }
   }
 
   const [enquiries, total] = await Promise.all([
@@ -107,7 +138,8 @@ const listGuestBlogEnquiriesService = async (query = {}) => {
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
-      .populate("categories.category", "name slug seoMeta subCategories")
+      .populate("categories.category", "name slug seoMeta")
+      .populate("categories.subcategories", "name slug seoMeta")
       .populate("reviewedBy", "name email role")
       .populate("publishedBlogId", "slug status"),
     GuestBlogEnquiry.countDocuments(filter),
@@ -126,7 +158,8 @@ const listGuestBlogEnquiriesService = async (query = {}) => {
 
 const getGuestBlogEnquiryByIdService = async (id) => {
   const enquiry = await GuestBlogEnquiry.findById(id)
-    .populate("categories.category", "name slug seoMeta subCategories")
+    .populate("categories.category", "name slug seoMeta")
+    .populate("categories.subcategories", "name slug seoMeta")
     .populate("reviewedBy", "name email role")
     .populate("publishedBlogId", "slug status");
 
@@ -142,132 +175,229 @@ const approveGuestBlogEnquiryService = async (
   file,
   adminUser
 ) => {
-  const enquiry = await GuestBlogEnquiry.findById(enquiryId);
-  if (!enquiry) {
+  const existingBeforeLock = await GuestBlogEnquiry.findById(enquiryId)
+    .select("status")
+    .lean();
+
+  if (!existingBeforeLock) {
     throw createApiError(404, "Guest blog enquiry not found");
   }
 
-  if (enquiry.status === "approved") {
-    throw createApiError(400, "This enquiry has already been approved");
-  }
+  const previousStatus = existingBeforeLock.status;
 
-  const finalCategories = updates.categories
-    ? await validateCategorySelections(updates.categories)
-    : enquiry.categories;
-
-  let featuredImage = { ...enquiry.featuredImage.toObject() };
-  if (file) {
-    const uploaded = await uploadBufferToCloudinary(
-      file.buffer,
-      "blogs/featured"
+  if (previousStatus === "approved" || previousStatus === "processing") {
+    throw createApiError(
+      409,
+      previousStatus === "approved"
+        ? "This enquiry has already been approved"
+        : "This enquiry is currently being processed"
     );
-    if (featuredImage.publicId) {
-      await deleteFromCloudinary(featuredImage.publicId);
-    }
-    featuredImage = {
-      url: uploaded.url,
-      publicId: uploaded.publicId,
-      altText: updates.featuredImageAlt ?? featuredImage.altText,
-      sizeOption: updates.featuredImageSize ?? featuredImage.sizeOption,
-    };
-  } else if (updates.featuredImageUrl) {
-    featuredImage = {
-      url: updates.featuredImageUrl,
-      publicId: null,
-      altText: updates.featuredImageAlt ?? featuredImage.altText,
-      sizeOption: updates.featuredImageSize ?? featuredImage.sizeOption,
-    };
-  } else {
-    if (updates.featuredImageAlt !== undefined) {
-      featuredImage.altText = updates.featuredImageAlt;
-    }
-    if (updates.featuredImageSize !== undefined) {
-      featuredImage.sizeOption = updates.featuredImageSize;
-    }
   }
 
-  const finalContent = updates.content ?? enquiry.content;
-  const finalContentImages = extractContentImages(finalContent);
-  const finalMetaTitle = updates.metaTitle ?? enquiry.metaTitle;
-  const finalTitle = updates.title || enquiry.title || finalMetaTitle || "";
-  const finalShortDescription =
-    updates.shortDescription ?? enquiry.shortDescription;
+  const enquiry = await GuestBlogEnquiry.findOneAndUpdate(
+    { _id: enquiryId, status: previousStatus },
+    { $set: { status: "processing" } },
+    { new: true }
+  );
 
-  const rawSlugSource =
-    updates.slug ||
-    enquiry.suggestedSlug ||
-    finalTitle ||
-    finalMetaTitle ||
-    finalShortDescription.split(" ").slice(0, 7).join(" ");
+  if (!enquiry) {
+    throw createApiError(409, "This enquiry has already been processed");
+  }
 
-  const slug = await generateUniqueSlug(Blog, rawSlugSource);
+  let newlyUploadedPublicId = null;
+  let oldPublicIdToDelete = null;
 
-  let authorType = "guest";
-  let author = null;
-  const guestAuthor = {
-    name: enquiry.name,
-    email: enquiry.email,
-    phone: enquiry.phone,
-  };
+  try {
+    const finalCategories = updates.categories
+      ? await validateCategorySelections(updates.categories)
+      : enquiry.categories;
 
-  if (updates.authorType === "user" && updates.authorId) {
-    const targetUser = await User.findOne({
-      _id: updates.authorId,
-      isDeleted: { $ne: true },
+    let featuredImage = { ...enquiry.featuredImage.toObject() };
+    if (file) {
+      const uploaded = await uploadBufferToCloudinary(
+        file.buffer,
+        "blogs/featured"
+      );
+      newlyUploadedPublicId = uploaded.publicId;
+      if (featuredImage.publicId) {
+        oldPublicIdToDelete = featuredImage.publicId;
+      }
+      featuredImage = {
+        url: uploaded.url,
+        publicId: uploaded.publicId,
+        altText: updates.featuredImageAlt ?? featuredImage.altText,
+        sizeOption: updates.featuredImageSize ?? featuredImage.sizeOption,
+      };
+    } else if (updates.featuredImageUrl) {
+      if (featuredImage.publicId) {
+        oldPublicIdToDelete = featuredImage.publicId;
+      }
+      featuredImage = {
+        url: updates.featuredImageUrl,
+        publicId: null,
+        altText: updates.featuredImageAlt ?? featuredImage.altText,
+        sizeOption: updates.featuredImageSize ?? featuredImage.sizeOption,
+      };
+    } else {
+      if (updates.featuredImageAlt !== undefined) {
+        featuredImage.altText = updates.featuredImageAlt;
+      }
+      if (updates.featuredImageSize !== undefined) {
+        featuredImage.sizeOption = updates.featuredImageSize;
+      }
+    }
+
+    const finalContent = updates.content ?? enquiry.content;
+    const finalContentImages = extractContentImages(finalContent);
+    const finalMetaTitle = (updates.metaTitle ?? enquiry.metaTitle ?? "")
+      .slice(0, 70)
+      .trim();
+    const finalTitle = updates.title || enquiry.title || finalMetaTitle || "";
+    const finalShortDescription =
+      updates.shortDescription ?? enquiry.shortDescription;
+
+    const rawSlugSource =
+      updates.slug ||
+      enquiry.suggestedSlug ||
+      finalTitle ||
+      finalMetaTitle ||
+      finalShortDescription.split(" ").slice(0, 7).join(" ");
+
+    const slug = await generateUniqueSlug(Blog, rawSlugSource);
+
+    // Author Assignment Decision
+    let authorType = "guest";
+    let author = null;
+
+    // Keep enquiry contact details stored internally for admin audit
+    const guestAuthor = {
+      showDetails: false,
+      showEmail: false,
+      showPhone: false,
+      name: "Guest User",
+      email: enquiry.email,
+      phone: enquiry.phone,
+      socialProfiles: { ...EMPTY_SOCIAL_PROFILES },
+    };
+
+    const providedAuthorId =
+      typeof updates.authorId === "string" && updates.authorId.trim() !== ""
+        ? updates.authorId.trim()
+        : null;
+
+    if (providedAuthorId) {
+      // SCENARIO 1: Internal author assigned (SUPER_ADMIN / ADMIN / SEO_MANAGER only)
+      const targetUser = await User.findOne({
+        _id: providedAuthorId,
+        isActive: true,
+        isDeleted: { $ne: true },
+      })
+        .select("_id role")
+        .lean();
+
+      if (!targetUser) {
+        throw createApiError(404, "Selected author user not found or inactive");
+      }
+
+      if (!ALLOWED_GUEST_BLOG_AUTHOR_ROLES.includes(targetUser.role)) {
+        throw createApiError(
+          400,
+          "Only Super Admin, Admin, or SEO Manager can be assigned as author for a guest blog"
+        );
+      }
+
+      authorType = "user";
+      author = targetUser._id;
+      // Guardrail: When internal author is assigned, guest public display stays disabled
+      guestAuthor.showDetails = false;
+      guestAuthor.showEmail = false;
+      guestAuthor.showPhone = false;
+      guestAuthor.name = "Guest User";
+      guestAuthor.socialProfiles = { ...EMPTY_SOCIAL_PROFILES };
+    } else {
+      // SCENARIO 2: No internal author selected -> Publish as Guest User
+      const showDetails = updates.showGuestAuthorDetails === true;
+      guestAuthor.showDetails = showDetails;
+      guestAuthor.showEmail = updates.showGuestEmail === true;
+      guestAuthor.showPhone = updates.showGuestPhone === true;
+
+      if (showDetails) {
+        const customName = updates.guestAuthorName?.trim() || "";
+        guestAuthor.name = customName || enquiry.name || "Guest User";
+        guestAuthor.socialProfiles = {
+          linkedin: updates.guestSocialProfiles?.linkedin?.trim() || "",
+          twitter: updates.guestSocialProfiles?.twitter?.trim() || "",
+          instagram: updates.guestSocialProfiles?.instagram?.trim() || "",
+          facebook: updates.guestSocialProfiles?.facebook?.trim() || "",
+          website: updates.guestSocialProfiles?.website?.trim() || "",
+        };
+      } else {
+        guestAuthor.name = "Guest User";
+        guestAuthor.socialProfiles = { ...EMPTY_SOCIAL_PROFILES };
+      }
+    }
+
+    const status = updates.status || "published";
+
+    const blog = await Blog.create({
+      title: finalTitle,
+      slug,
+      categories: finalCategories,
+      shortDescription: finalShortDescription,
+      content: finalContent,
+      featuredImage,
+      contentImages: finalContentImages,
+      metaTitle: (finalMetaTitle || finalTitle || "").slice(0, 70).trim(),
+      focusKeyword: updates.focusKeyword ?? enquiry.focusKeyword,
+      secondaryKeywords: updates.secondaryKeywords ?? enquiry.secondaryKeywords,
+      metaDescription: updates.metaDescription ?? enquiry.metaDescription,
+      faqs: updates.faqs ?? enquiry.faqs,
+      authorType,
+      author,
+      guestAuthor,
+      source: "guest",
+      guestEnquiryId: enquiry._id,
+      status,
+      publishedAt: status === "published" ? new Date() : null,
+      createdBy: adminUser._id,
+      updatedBy: adminUser._id,
     });
-    if (!targetUser) {
-      throw createApiError(404, "Selected author user not found");
+
+    enquiry.status = "approved";
+    enquiry.reviewedBy = adminUser._id;
+    enquiry.reviewedAt = new Date();
+    enquiry.publishedBlogId = blog._id;
+    await enquiry.save();
+
+    if (oldPublicIdToDelete) {
+      await deleteFromCloudinary(oldPublicIdToDelete).catch(() => {});
     }
-    authorType = "user";
-    author = targetUser._id;
+
+    const [populatedEnquiry, populatedBlog] = await Promise.all([
+      GuestBlogEnquiry.findById(enquiry._id)
+        .populate("categories.category", "name slug seoMeta")
+        .populate("categories.subcategories", "name slug seoMeta")
+        .populate("reviewedBy", "name email role")
+        .populate("publishedBlogId", "slug status"),
+      Blog.findById(blog._id)
+        .populate("categories.category", "name slug seoMeta")
+        .populate("categories.subcategories", "name slug seoMeta")
+        .populate("author", "name slug email role avatar bio socialLinks"),
+    ]);
+
+    return {
+      enquiry: formatCategoriesInDoc(populatedEnquiry),
+      blog: formatCategoriesInDoc(populatedBlog),
+    };
+  } catch (error) {
+    if (newlyUploadedPublicId) {
+      await deleteFromCloudinary(newlyUploadedPublicId).catch(() => {});
+    }
+    await GuestBlogEnquiry.findByIdAndUpdate(enquiryId, {
+      $set: { status: previousStatus },
+    }).catch(() => {});
+    throw error;
   }
-
-  const status = updates.status || "published";
-
-  const blog = await Blog.create({
-    title: finalTitle,
-    slug,
-    categories: finalCategories,
-    shortDescription: finalShortDescription,
-    content: finalContent,
-    featuredImage,
-    contentImages: finalContentImages,
-    metaTitle: finalMetaTitle || finalTitle,
-    focusKeyword: updates.focusKeyword ?? enquiry.focusKeyword,
-    secondaryKeywords: updates.secondaryKeywords ?? enquiry.secondaryKeywords,
-    metaDescription: updates.metaDescription ?? enquiry.metaDescription,
-    faqs: updates.faqs ?? enquiry.faqs,
-    authorType,
-    author,
-    guestAuthor,
-    source: "guest",
-    guestEnquiryId: enquiry._id,
-    status,
-    publishedAt: status === "published" ? new Date() : null,
-    createdBy: adminUser._id,
-    updatedBy: adminUser._id,
-  });
-
-  enquiry.status = "approved";
-  enquiry.reviewedBy = adminUser._id;
-  enquiry.reviewedAt = new Date();
-  enquiry.publishedBlogId = blog._id;
-  await enquiry.save();
-
-  const [populatedEnquiry, populatedBlog] = await Promise.all([
-    GuestBlogEnquiry.findById(enquiry._id)
-      .populate("categories.category", "name slug seoMeta subCategories")
-      .populate("reviewedBy", "name email role")
-      .populate("publishedBlogId", "slug status"),
-    Blog.findById(blog._id)
-      .populate("categories.category", "name slug seoMeta subCategories")
-      .populate("author", "name email role avatar bio socialLinks"),
-  ]);
-
-  return {
-    enquiry: formatCategoriesInDoc(populatedEnquiry),
-    blog: formatCategoriesInDoc(populatedBlog),
-  };
 };
 
 const rejectGuestBlogEnquiryService = async (
@@ -290,10 +420,9 @@ const rejectGuestBlogEnquiryService = async (
   enquiry.reviewedAt = new Date();
   await enquiry.save();
 
-  const populated = await GuestBlogEnquiry.findById(enquiry._id).populate(
-    "categories.category",
-    "name slug seoMeta subCategories"
-  );
+  const populated = await GuestBlogEnquiry.findById(enquiry._id)
+    .populate("categories.category", "name slug seoMeta")
+    .populate("categories.subcategories", "name slug seoMeta");
 
   return formatCategoriesInDoc(populated);
 };

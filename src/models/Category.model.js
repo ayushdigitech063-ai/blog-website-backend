@@ -1,41 +1,6 @@
 const mongoose = require("mongoose");
 const { createSlug } = require("../utils/slugify");
 
-const subCategorySchema = new mongoose.Schema(
-  {
-    name: {
-      type: String,
-      required: true,
-      trim: true,
-    },
-    slug: {
-      type: String,
-      lowercase: true,
-      trim: true,
-    },
-    description: {
-      type: String,
-      trim: true,
-      default: "",
-    },
-    seoMeta: {
-      metaTitle: { type: String, trim: true, maxlength: 70, default: "" },
-      metaDescription: { type: String, trim: true, maxlength: 160, default: "" },
-    },
-    isActive: {
-      type: Boolean,
-      default: true,
-    },
-  },
-  { timestamps: true }
-);
-
-subCategorySchema.pre("validate", function () {
-  if (this.isModified("name") && this.name) {
-    this.slug = createSlug(this.name);
-  }
-});
-
 const categorySchema = new mongoose.Schema(
   {
     name: {
@@ -53,10 +18,6 @@ const categorySchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: "",
-    },
-    subCategories: {
-      type: [subCategorySchema],
-      default: [],
     },
     showInNavbar: {
       type: Boolean,
@@ -94,7 +55,8 @@ categorySchema.pre("validate", function () {
   if (this.isModified("name") && this.name) {
     this.slug = createSlug(this.name);
   }
-  if (!this.showInNavbar) {
+  if (!this.showInNavbar || !this.isActive) {
+    this.showInNavbar = false;
     this.navbarOrder = null;
   }
 });
