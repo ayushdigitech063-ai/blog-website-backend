@@ -12,6 +12,7 @@ const {
   getBulkAuthorQuotasService,
 } = require("./package.service");
 const { formatCategoriesInDoc } = require("../utils/categoryHelper");
+const { generateUniqueSlug } = require("../utils/slugify");
 
 const ADMIN_MANAGED_ROLES = [ROLES.SEO_MANAGER, ROLES.AUTHOR];
 const PUBLIC_PROFILE_ROLES = [
@@ -91,6 +92,10 @@ const createUserService = async (payload, file, actor) => {
     throw createApiError(409, "A user with this email already exists");
   }
 
+  const slug = payload.slug?.trim()
+    ? await resolveUniqueAuthorSlug(payload.slug)
+    : await generateUniqueSlug(User, payload.name);
+
   let avatarUrl = payload.avatar || "";
   let uploadedPublicId = null;
 
@@ -106,6 +111,7 @@ const createUserService = async (payload, file, actor) => {
   try {
     const newUser = await User.create({
       ...payload,
+      slug,
       avatar: avatarUrl,
       createdBy: actor._id,
     });
@@ -213,6 +219,13 @@ const updateUserService = async (userId, updateData, actor) => {
     assertCanManageTargetRole(actor.role, updateData.role, "assign role to");
     user.role = updateData.role;
     user.refreshToken = null;
+  }
+
+  if (updateData.slug !== undefined && updateData.slug.trim() !== "") {
+    const nextSlug = toCleanSlug(updateData.slug);
+    if (nextSlug !== user.slug) {
+      user.slug = await resolveUniqueAuthorSlug(nextSlug, user._id);
+    }
   }
 
   if (updateData.name !== undefined) user.name = updateData.name;

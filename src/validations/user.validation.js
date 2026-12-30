@@ -71,6 +71,7 @@ const createUserSchema = z.object({
       .trim()
       .min(2, "Name must be at least 2 characters")
       .max(80, "Name cannot exceed 80 characters"),
+    slug: z.string().trim().max(100).optional().or(z.literal("")),
     email: z
       .string({ error: "Email is required" })
       .trim()
@@ -232,6 +233,7 @@ const updateUserSchema = z.object({
   body: z
     .object({
       name: z.string().trim().min(2).max(80).optional(),
+      slug: z.string().trim().max(100).optional().or(z.literal("")),
       phone: phoneSchema,
       password: z.string().min(6).max(64).optional(),
       role: z

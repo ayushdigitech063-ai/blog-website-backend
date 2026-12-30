@@ -13,6 +13,7 @@ const siteInfoRoutes = require("./siteInfo.routes");
 const packageRoutes = require("./package.routes");
 const pageSeoRoutes = require("./pageSeo.routes");
 const writeForUsRoutes = require("./writeForUs.routes");
+const bannerRoutes = require("./banner.routes"); // <-- Added
 const { sendResponse } = require("../utils/ApiResponse");
 
 const router = express.Router();
@@ -41,6 +42,7 @@ router.use("/author-enquiries", authorEnquiryRoutes);
 router.use("/packages", packageRoutes);
 router.use("/page-seo", pageSeoRoutes);
 router.use("/write-for-us", writeForUsRoutes);
+router.use("/banners", bannerRoutes); // <-- Added
 
 // New Blog & Media routes
 router.use("/upload", uploadRoutes);
