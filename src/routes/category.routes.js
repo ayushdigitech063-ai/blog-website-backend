@@ -6,10 +6,8 @@ const {
   reorderNavbarCategories,
   deleteCategory,
   toggleCategoryStatus,
-  toggleSubCategoryStatus
-
 } = require("../controllers/category.controller");
-const { protect } = require("../middlewares/auth.middleware");
+const { protectForRoles } = require("../middlewares/auth.middleware");
 const { authorizeRoles } = require("../middlewares/rbac.middleware");
 const { validate } = require("../middlewares/validate.middleware");
 const {
@@ -17,20 +15,19 @@ const {
   updateCategorySchema,
   reorderNavbarSchema,
   categoryIdParamSchema,
-  toggleSubCategoryStatusSchema,
-  toggleCategoryStatusSchema
+  toggleCategoryStatusSchema,
 } = require("../validations/category.validation");
 const { ROLES } = require("../constants/roles");
 
 const router = express.Router();
 
 // Is file ke sabhi routes login-protected hain
-router.use(protect);
+router.use(protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SEO_MANAGER));
 
-// Admin View Route (Super Admin, Admin & Editor can view all including inactive)
+// Admin View Route
 router.get(
   "/all",
-  authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.EDITOR),
+  authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SEO_MANAGER),
   getAdminCategories
 );
 
@@ -65,17 +62,9 @@ router.delete(
 
 router.patch(
   "/status/:id",
-    authorizeRoles(ROLES.SUPER_ADMIN),
+  authorizeRoles(ROLES.SUPER_ADMIN),
   validate(toggleCategoryStatusSchema),
   toggleCategoryStatus
-);
-
-// Single subcategory status toggle
-router.patch(
-  "/:id/subcategories/:subId/status",
-    authorizeRoles(ROLES.SUPER_ADMIN),
-  validate(toggleSubCategoryStatusSchema),
-  toggleSubCategoryStatus
 );
 
 module.exports = router;

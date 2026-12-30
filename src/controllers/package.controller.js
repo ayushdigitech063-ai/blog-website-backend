@@ -29,7 +29,7 @@ const listAdminPackages = asyncHandler(async (req, res) => {
 
 const updatePackage = asyncHandler(async (req, res) => {
   const pkg = await updatePackageService(
-    req.params.id,
+    req.validatedData.params.id,
     req.validatedData.body,
     req.user
   );
@@ -38,7 +38,7 @@ const updatePackage = asyncHandler(async (req, res) => {
 
 const togglePackageStatus = asyncHandler(async (req, res) => {
   const pkg = await togglePackageStatusService(
-    req.params.id,
+    req.validatedData.params.id,
     req.validatedData.body.isActive,
     req.user
   );
@@ -46,7 +46,7 @@ const togglePackageStatus = asyncHandler(async (req, res) => {
 });
 
 const deletePackage = asyncHandler(async (req, res) => {
-  await deletePackageService(req.params.id);
+  await deletePackageService(req.validatedData.params.id);
   return sendResponse(res, 200, null, "Package deleted successfully");
 });
 
@@ -64,7 +64,9 @@ const getMyQuota = asyncHandler(async (req, res) => {
 });
 
 const getAuthorPackageHistory = asyncHandler(async (req, res) => {
-  const history = await getAuthorPackageHistoryService(req.params.authorId);
+  const history = await getAuthorPackageHistoryService(
+    req.validatedData.params.authorId
+  );
   return sendResponse(
     res,
     200,

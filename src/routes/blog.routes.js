@@ -1,21 +1,26 @@
 const express = require("express");
 const { uploadImage } = require("../middlewares/upload.middleware");
 const { validate } = require("../middlewares/validate.middleware");
-const { protect } = require("../middlewares/auth.middleware");
+const { protectForRoles } = require("../middlewares/auth.middleware");
 const { authorizeRoles } = require("../middlewares/rbac.middleware");
 const { ROLES } = require("../constants/roles");
 const {
   createBlogSchema,
   updateBlogSchema,
+  blogIdParamSchema,
+  blogIdOrSlugParamSchema,
+  listBlogsQuerySchema,
+  latestBlogsQuerySchema,
 } = require("../validations/blog.validation");
 const {
   createBlog,
   listBlogs,
   listPublicBlogs,
+  getPublicBlogDetails,
   getBlogDetails,
   updateBlog,
   softDeleteBlog,
-  getLatestBlogs
+  getLatestBlogs,
 } = require("../controllers/blog.controller");
 
 const router = express.Router();
@@ -27,30 +32,40 @@ const allBlogRoles = [
 ];
 
 // Public endpoints (profile blogs ke liye ?authorId=<USER_ID> bhejo)
-router.get("/public/list", listPublicBlogs);
-router.get("/public/latest", getLatestBlogs);
-router.get("/public/:idOrSlug", getBlogDetails);
-
+router.get("/public/list", validate(listBlogsQuerySchema), listPublicBlogs);
+router.get("/public/latest", validate(latestBlogsQuerySchema), getLatestBlogs);
+router.get(
+  "/public/:idOrSlug",
+  validate(blogIdOrSlugParamSchema),
+  getPublicBlogDetails
+);
 
 // Protected internal endpoints
 router.post(
   "/create",
-  protect,
+  protectForRoles(...allBlogRoles),
   authorizeRoles(...allBlogRoles),
   uploadImage.single("featuredImage"),
   validate(createBlogSchema),
   createBlog
 );
-router.get("/list", protect, authorizeRoles(...allBlogRoles), listBlogs);
+router.get(
+  "/list",
+  protectForRoles(...allBlogRoles),
+  authorizeRoles(...allBlogRoles),
+  validate(listBlogsQuerySchema),
+  listBlogs
+);
 router.get(
   "/details/:idOrSlug",
-  protect,
+  protectForRoles(...allBlogRoles),
   authorizeRoles(...allBlogRoles),
+  validate(blogIdOrSlugParamSchema),
   getBlogDetails
 );
 router.patch(
   "/update/:id",
-  protect,
+  protectForRoles(...allBlogRoles),
   authorizeRoles(...allBlogRoles),
   uploadImage.single("featuredImage"),
   validate(updateBlogSchema),
@@ -58,8 +73,9 @@ router.patch(
 );
 router.delete(
   "/soft-delete/:id",
-  protect,
+  protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
+  validate(blogIdParamSchema),
   softDeleteBlog
 );
 

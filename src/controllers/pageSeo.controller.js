@@ -9,7 +9,7 @@ const {
 } = require("../services/pageSeo.service");
 
 const getPublicPageSeo = asyncHandler(async (req, res) => {
-  const data = await getPublicPageSeoService(req.params.slug);
+  const data = await getPublicPageSeoService(req.validatedData.params.slug);
   if (!data) {
     throw createApiError(404, "Page SEO not found");
   }
@@ -23,7 +23,7 @@ const listAllPageSeo = asyncHandler(async (req, res) => {
 
 const upsertPageSeo = asyncHandler(async (req, res) => {
   const page = await upsertPageSeoService(
-    req.params.slug,
+    req.validatedData.params.slug,
     req.validatedData.body,
     req.user
   );
@@ -31,7 +31,7 @@ const upsertPageSeo = asyncHandler(async (req, res) => {
 });
 
 const deletePageSeo = asyncHandler(async (req, res) => {
-  const deleted = await deletePageSeoService(req.params.slug);
+  const deleted = await deletePageSeoService(req.validatedData.params.slug);
   if (!deleted) {
     throw createApiError(404, "Page SEO not found");
   }

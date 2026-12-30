@@ -1,5 +1,6 @@
 const { asyncHandler } = require("../utils/asyncHandler");
 const { sendResponse } = require("../utils/ApiResponse");
+const { createApiError } = require("../utils/ApiError");
 const {
   createUserService,
   listUsersService,
@@ -67,6 +68,12 @@ const getAuthorById = asyncHandler(async (req, res) => {
 });
 
 const updateAuthor = asyncHandler(async (req, res) => {
+  if (!req.file && Object.keys(req.validatedData.body).length === 0) {
+    throw createApiError(
+      400,
+      "At least one field or avatar image must be provided for update"
+    );
+  }
   const updated = await updateAuthorService(
     req.validatedData.params.id,
     req.validatedData.body,
@@ -77,12 +84,17 @@ const updateAuthor = asyncHandler(async (req, res) => {
 });
 
 const getPublicAuthorProfile = asyncHandler(async (req, res) => {
-  const data = await getPublicAuthorProfileService(req.params.slug);
+  const data = await getPublicAuthorProfileService(
+    req.validatedData.params.slug
+  );
   return sendResponse(res, 200, data, "Author profile fetched successfully");
 });
 
 const getPublicAuthorBlogs = asyncHandler(async (req, res) => {
-  const data = await getPublicAuthorBlogsService(req.params.slug, req.query);
+  const data = await getPublicAuthorBlogsService(
+    req.validatedData.params.slug,
+    req.validatedData.query
+  );
   return sendResponse(res, 200, data, "Author blogs fetched successfully");
 });
 

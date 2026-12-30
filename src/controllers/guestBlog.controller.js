@@ -22,18 +22,20 @@ const submitGuestBlog = asyncHandler(async (req, res) => {
 });
 
 const listGuestBlogEnquiries = asyncHandler(async (req, res) => {
-  const data = await listGuestBlogEnquiriesService(req.query);
+  const data = await listGuestBlogEnquiriesService(req.validatedData.query);
   return sendResponse(res, 200, data, "Guest blog enquiries fetched");
 });
 
 const getGuestBlogEnquiryById = asyncHandler(async (req, res) => {
-  const enquiry = await getGuestBlogEnquiryByIdService(req.params.id);
+  const enquiry = await getGuestBlogEnquiryByIdService(
+    req.validatedData.params.id
+  );
   return sendResponse(res, 200, { enquiry }, "Enquiry details fetched");
 });
 
 const approveGuestBlogEnquiry = asyncHandler(async (req, res) => {
   const data = await approveGuestBlogEnquiryService(
-    req.params.id,
+    req.validatedData.params.id,
     req.validatedData?.body || {},
     req.file,
     req.user
@@ -48,7 +50,7 @@ const approveGuestBlogEnquiry = asyncHandler(async (req, res) => {
 
 const rejectGuestBlogEnquiry = asyncHandler(async (req, res) => {
   const enquiry = await rejectGuestBlogEnquiryService(
-    req.params.id,
+    req.validatedData.params.id,
     req.validatedData?.body?.rejectionReason || "",
     req.user
   );

@@ -1,30 +1,143 @@
 const { Category } = require("../models/Category.model");
+const { SubCategory } = require("../models/SubCategory.model");
+const { Blog } = require("../models/Blog.model");
+const { GuestBlogEnquiry } = require("../models/GuestBlogEnquiry.model");
 const { createApiError } = require("../utils/ApiError");
 const { createSlug } = require("../utils/slugify");
 
 const MAX_NAVBAR_CATEGORIES = 7;
 
-const normalizeSubCategories = (subCategories = []) => {
-  return subCategories.map((sub) => {
-    const obj = typeof sub === "string" ? { name: sub } : sub;
-    const normalized = {
-      name: obj.name.trim(),
-      slug: createSlug(obj.name),
-      description: obj.description || "",
-      seoMeta: {
-        metaTitle: obj.seoMeta?.metaTitle?.trim() || "",
-        metaDescription: obj.seoMeta?.metaDescription?.trim() || "",
-      },
-      isActive: obj.isActive !== undefined ? obj.isActive : true,
-    };
+const attachSubCategories = async (
+  categories,
+  { onlyActive = false, leanNavbarShape = false } = {}
+) => {
+  if (!categories.length) return [];
 
-    // Preserve _id on update so existing Blog references don't break
-    if (obj._id) {
-      normalized._id = obj._id;
+  const categoryIds = categories.map((cat) => cat._id);
+  const subFilter = { category: { $in: categoryIds } };
+  if (onlyActive) subFilter.isActive = true;
+
+  const subs = await SubCategory.find(subFilter).sort({ createdAt: 1 }).lean();
+
+  const subsByCategory = new Map();
+  for (const sub of subs) {
+    const key = String(sub.category);
+    if (!subsByCategory.has(key)) subsByCategory.set(key, []);
+    subsByCategory.get(key).push(
+      leanNavbarShape
+        ? {
+            _id: sub._id,
+            name: sub.name,
+            slug: sub.slug,
+            seoMeta: sub.seoMeta,
+          }
+        : sub
+    );
+  }
+
+  return categories.map((cat) => ({
+    ...cat,
+    subCategories: subsByCategory.get(String(cat._id)) || [],
+  }));
+};
+
+const syncSubCategoriesOnUpdate = async (
+  categoryId,
+  subCategories = [],
+  superAdminId
+) => {
+  const seenSlugs = new Set();
+
+  for (const item of subCategories) {
+    const obj = typeof item === "string" ? { name: item } : item;
+    const subSlug = createSlug(obj.name);
+
+    if (!subSlug) {
+      throw createApiError(
+        400,
+        `Subcategory "${obj.name}" must contain valid letters or numbers`
+      );
     }
 
-    return normalized;
-  });
+    if (seenSlugs.has(subSlug)) {
+      throw createApiError(
+        409,
+        `Duplicate subcategory "${obj.name}" in the request`
+      );
+    }
+    seenSlugs.add(subSlug);
+
+    if (obj._id) {
+      const existing = await SubCategory.findOne({
+        _id: obj._id,
+        category: categoryId,
+      });
+
+      if (!existing) {
+        throw createApiError(
+          404,
+          `Subcategory with ID ${obj._id} not found under this category`
+        );
+      }
+
+      const duplicateSlug = await SubCategory.findOne({
+        _id: { $ne: obj._id },
+        category: categoryId,
+        slug: subSlug,
+      })
+        .select("_id")
+        .lean();
+
+      if (duplicateSlug) {
+        throw createApiError(
+          409,
+          `Subcategory "${obj.name}" already exists under this category`
+        );
+      }
+
+      existing.name = obj.name.trim();
+      existing.slug = subSlug;
+      if (obj.description !== undefined) existing.description = obj.description;
+      if (obj.isActive !== undefined) existing.isActive = obj.isActive;
+      if (obj.seoMeta !== undefined) {
+        if (obj.seoMeta.metaTitle !== undefined) {
+          existing.seoMeta.metaTitle = obj.seoMeta.metaTitle.trim();
+        }
+        if (obj.seoMeta.metaDescription !== undefined) {
+          existing.seoMeta.metaDescription = obj.seoMeta.metaDescription.trim();
+        }
+      }
+      existing.updatedBy = superAdminId;
+      await existing.save();
+    } else {
+      const duplicateSlug = await SubCategory.findOne({
+        category: categoryId,
+        slug: subSlug,
+      })
+        .select("_id")
+        .lean();
+
+      if (duplicateSlug) {
+        throw createApiError(
+          409,
+          `Subcategory "${obj.name}" already exists under this category`
+        );
+      }
+
+      await SubCategory.create({
+        category: categoryId,
+        name: obj.name.trim(),
+        slug: subSlug,
+        description: obj.description || "",
+        seoMeta: {
+          metaTitle: obj.seoMeta?.metaTitle?.trim() || "",
+          metaDescription: obj.seoMeta?.metaDescription?.trim() || "",
+        },
+        isActive: obj.isActive !== undefined ? obj.isActive : true,
+        createdBy: superAdminId,
+      });
+    }
+  }
 };
 
 const normalizeNavbarOrders = async () => {
@@ -51,6 +164,47 @@ const createCategoryService = async (payload, superAdminId) => {
     navbarOrder,
     seoMeta,
   } = payload;
+
+  if (!createSlug(name)) {
+    throw createApiError(
+      400,
+      "Category name must contain valid letters or numbers"
+    );
+  }
+
+  const preparedSubs = [];
+  const seenSlugs = new Set();
+
+  for (const item of subCategories) {
+    const obj = typeof item === "string" ? { name: item } : item;
+    const subSlug = createSlug(obj.name);
+
+    if (!subSlug) {
+      throw createApiError(
+        400,
+        `Subcategory "${obj.name}" must contain valid letters or numbers`
+      );
+    }
+
+    if (seenSlugs.has(subSlug)) {
+      throw createApiError(
+        409,
+        `Duplicate subcategory "${obj.name}" in the request`
+      );
+    }
+    seenSlugs.add(subSlug);
+
+    preparedSubs.push({
+      name: obj.name.trim(),
+      slug: subSlug,
+      description: obj.description || "",
+      seoMeta: {
+        metaTitle: obj.seoMeta?.metaTitle?.trim() || "",
+        metaDescription: obj.seoMeta?.metaDescription?.trim() || "",
+      },
+      isActive: obj.isActive !== undefined ? obj.isActive : true,
+    });
+  }
 
   let assignedOrder = null;
 
@@ -81,7 +235,6 @@ const createCategoryService = async (payload, superAdminId) => {
   const category = await Category.create({
     name,
     description,
-    subCategories: normalizeSubCategories(subCategories),
     showInNavbar,
     navbarOrder: assignedOrder,
     seoMeta: {
@@ -91,11 +244,31 @@ const createCategoryService = async (payload, superAdminId) => {
     createdBy: superAdminId,
   });
 
+  if (preparedSubs.length > 0) {
+    const subDocs = preparedSubs.map((sub) => ({
+      ...sub,
+      category: category._id,
+      createdBy: superAdminId,
+    }));
+
+    try {
+      await SubCategory.insertMany(subDocs, { ordered: true });
+    } catch (error) {
+      await category.deleteOne();
+      if (showInNavbar) {
+        await normalizeNavbarOrders();
+      }
+      throw error;
+    }
+  }
+
   if (showInNavbar) {
     await normalizeNavbarOrders();
   }
 
-  return Category.findById(category._id).lean();
+  const doc = await Category.findById(category._id).lean();
+  const [withSubs] = await attachSubCategories([doc]);
+  return withSubs;
 };
 
 const updateCategoryService = async (categoryId, updateData, superAdminId) => {
@@ -104,12 +277,22 @@ const updateCategoryService = async (categoryId, updateData, superAdminId) => {
     throw createApiError(404, "Category not found");
   }
 
+  if (updateData.name !== undefined && !createSlug(updateData.name)) {
+    throw createApiError(
+      400,
+      "Category name must contain valid letters or numbers"
+    );
+  }
+
   const wasInNavbar = category.showInNavbar;
   const oldOrder = category.navbarOrder;
-  const willBeInNavbar =
-    updateData.showInNavbar !== undefined
+  const willBeActive =
+    updateData.isActive !== undefined ? updateData.isActive : category.isActive;
+  const willBeInNavbar = willBeActive
+    ? updateData.showInNavbar !== undefined
       ? updateData.showInNavbar
-      : wasInNavbar;
+      : wasInNavbar
+    : false;
 
   if (wasInNavbar && !willBeInNavbar) {
     category.showInNavbar = false;
@@ -168,9 +351,6 @@ const updateCategoryService = async (categoryId, updateData, superAdminId) => {
   if (updateData.description !== undefined) {
     category.description = updateData.description;
   }
-  if (updateData.subCategories !== undefined) {
-    category.subCategories = normalizeSubCategories(updateData.subCategories);
-  }
   if (updateData.isActive !== undefined) {
     category.isActive = updateData.isActive;
   }
@@ -186,25 +366,21 @@ const updateCategoryService = async (categoryId, updateData, superAdminId) => {
   category.updatedBy = superAdminId;
   await category.save();
 
-  return Category.findById(category._id).lean();
-};
-
-const toggleCategoryStatusService = async (categoryId, isActive, superAdminId) => {
-  const category = await Category.findById(categoryId);
-  if (!category) {
-    throw createApiError(404, "Category not found");
+  if (updateData.subCategories !== undefined) {
+    await syncSubCategoriesOnUpdate(
+      category._id,
+      updateData.subCategories,
+      superAdminId
+    );
   }
 
-  category.isActive = isActive;
-  category.updatedBy = superAdminId;
-  await category.save();
-
-  return Category.findById(category._id).lean();
+  const updated = await Category.findById(category._id).lean();
+  const [withSubs] = await attachSubCategories([updated]);
+  return withSubs;
 };
 
-const toggleSubCategoryStatusService = async (
+const toggleCategoryStatusService = async (
   categoryId,
-  subId,
   isActive,
   superAdminId
 ) => {
@@ -213,24 +389,36 @@ const toggleSubCategoryStatusService = async (
     throw createApiError(404, "Category not found");
   }
 
-  const subCategory = category.subCategories.id(subId);
-  if (!subCategory) {
-    throw createApiError(404, "Subcategory not found");
+  const wasInNavbar = category.showInNavbar;
+  category.isActive = isActive;
+  if (!isActive) {
+    category.showInNavbar = false;
+    category.navbarOrder = null;
   }
-
-  subCategory.isActive = isActive;
   category.updatedBy = superAdminId;
   await category.save();
 
-  return Category.findById(category._id).lean();
+  if (!isActive && wasInNavbar) {
+    await normalizeNavbarOrders();
+  }
+
+  const updated = await Category.findById(category._id).lean();
+  const [withSubs] = await attachSubCategories([updated]);
+  return withSubs;
 };
 
 const reorderNavbarCategoriesService = async (items, superAdminId) => {
   const ids = items.map((item) => item.id);
-  const existingCategories = await Category.find({ _id: { $in: ids } });
+  const existingCategories = await Category.find({
+    _id: { $in: ids },
+    isActive: true,
+  });
 
   if (existingCategories.length !== items.length) {
-    throw createApiError(400, "One or more category IDs are invalid");
+    throw createApiError(
+      400,
+      "One or more category IDs are invalid or inactive"
+    );
   }
 
   const bulkOps = items.map((item) => ({
@@ -257,17 +445,15 @@ const getNavbarCategoriesService = async () => {
     showInNavbar: true,
     isActive: true,
   })
-    .select("name slug navbarOrder seoMeta subCategories")
+    .select("name slug navbarOrder seoMeta")
     .sort({ navbarOrder: 1 })
     .limit(MAX_NAVBAR_CATEGORIES)
     .lean();
 
-  return categories.map((cat) => ({
-    ...cat,
-    subCategories: (cat.subCategories || [])
-      .filter((sub) => sub.isActive)
-      .map(({ _id, name, slug, seoMeta }) => ({ _id, name, slug, seoMeta })),
-  }));
+  return attachSubCategories(categories, {
+    onlyActive: true,
+    leanNavbarShape: true,
+  });
 };
 
 const getAllCategoriesTreeService = async ({ includeInactive = false } = {}) => {
@@ -276,18 +462,33 @@ const getAllCategoriesTreeService = async ({ includeInactive = false } = {}) => 
     .sort({ showInNavbar: -1, navbarOrder: 1, createdAt: 1 })
     .lean();
 
-  if (includeInactive) return categories;
-
-  return categories.map((cat) => ({
-    ...cat,
-    subCategories: (cat.subCategories || []).filter((sub) => sub.isActive),
-  }));
+  return attachSubCategories(categories, { onlyActive: !includeInactive });
 };
 
 const deleteCategoryService = async (categoryId) => {
   const category = await Category.findById(categoryId);
   if (!category) {
     throw createApiError(404, "Category not found");
+  }
+
+  const [hasSubCategories, hasBlogs, hasGuestEnquiries] = await Promise.all([
+    SubCategory.exists({ category: categoryId }),
+    Blog.exists({ "categories.category": categoryId, isDeleted: { $ne: true } }),
+    GuestBlogEnquiry.exists({ "categories.category": categoryId }),
+  ]);
+
+  if (hasSubCategories) {
+    throw createApiError(
+      409,
+      "Cannot delete category while subcategories exist under it. Delete or move them first."
+    );
+  }
+
+  if (hasBlogs || hasGuestEnquiries) {
+    throw createApiError(
+      409,
+      "Cannot delete category because blogs or guest enquiries are linked to it. Deactivate it instead."
+    );
   }
 
   const wasInNavbar = category.showInNavbar;
@@ -304,7 +505,6 @@ module.exports = {
   createCategoryService,
   updateCategoryService,
   toggleCategoryStatusService,
-  toggleSubCategoryStatusService,
   reorderNavbarCategoriesService,
   getNavbarCategoriesService,
   getAllCategoriesTreeService,

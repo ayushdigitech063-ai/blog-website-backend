@@ -1,20 +1,38 @@
 const { Category } = require("../models/Category.model");
+const { SubCategory } = require("../models/SubCategory.model");
 const { createApiError } = require("./ApiError");
 
-// Validate ki frontend/postman se aayi category & subCategories IDs exist karti hain
+// Validate ki frontend/postman se aayi category & subcategories IDs exist karti hain
 const validateCategorySelections = async (categories = []) => {
   if (!Array.isArray(categories) || categories.length === 0) {
     throw createApiError(400, "At least one category is required");
   }
 
   const categoryIds = categories.map((item) => item.category);
-  const dbCategories = await Category.find({
-    _id: { $in: categoryIds },
-    isActive: true,
-  }).lean();
+  const allSubIds = categories.flatMap((item) => item.subcategories || []);
+
+  const [dbCategories, dbSubCategories] = await Promise.all([
+    Category.find({
+      _id: { $in: categoryIds },
+      isActive: true,
+    })
+      .select("_id name")
+      .lean(),
+    allSubIds.length > 0
+      ? SubCategory.find({
+          _id: { $in: allSubIds },
+          isActive: true,
+        })
+          .select("_id category name")
+          .lean()
+      : [],
+  ]);
 
   const categoryMap = new Map(
     dbCategories.map((cat) => [cat._id.toString(), cat])
+  );
+  const subCategoryMap = new Map(
+    dbSubCategories.map((sub) => [sub._id.toString(), sub])
   );
 
   const normalized = [];
@@ -32,16 +50,14 @@ const validateCategorySelections = async (categories = []) => {
     const validSubIds = [];
 
     for (const subId of subIds) {
-      const exists = (catDoc.subCategories || []).find(
-        (sub) => sub._id.toString() === String(subId) && sub.isActive
-      );
-      if (!exists) {
+      const subDoc = subCategoryMap.get(String(subId));
+      if (!subDoc || String(subDoc.category) !== String(catDoc._id)) {
         throw createApiError(
           400,
           `Invalid or inactive subcategory ID (${subId}) under category "${catDoc.name}"`
         );
       }
-      validSubIds.push(exists._id);
+      validSubIds.push(subDoc._id);
     }
 
     normalized.push({
@@ -66,12 +82,8 @@ const formatCategoriesInDoc = (doc) => {
       return item;
     }
 
-    const selectedSubIds = new Set(
-      (item.subcategories || []).map((id) => String(id))
-    );
-
-    const resolvedSubs = (cat.subCategories || [])
-      .filter((sub) => selectedSubIds.has(String(sub._id)))
+    const resolvedSubs = (item.subcategories || [])
+      .filter((sub) => sub && typeof sub === "object" && sub.name)
       .map((sub) => ({
         _id: sub._id,
         name: sub.name,

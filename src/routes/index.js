@@ -3,6 +3,7 @@ const publicRoutes = require("./public.routes");
 const adminAuthRoutes = require("./adminAuth.routes");
 const authorAuthRoutes = require("./authorAuth.routes");
 const categoryRoutes = require("./category.routes");
+const subCategoryRoutes = require("./subCategory.routes"); // <-- Added
 const userRoutes = require("./user.routes");
 const uploadRoutes = require("./upload.routes");
 const guestBlogRoutes = require("./guestBlog.routes");
@@ -11,6 +12,7 @@ const authorEnquiryRoutes = require("./authorEnquiry.routes");
 const siteInfoRoutes = require("./siteInfo.routes");
 const packageRoutes = require("./package.routes");
 const pageSeoRoutes = require("./pageSeo.routes");
+const writeForUsRoutes = require("./writeForUs.routes");
 const { sendResponse } = require("../utils/ApiResponse");
 
 const router = express.Router();
@@ -32,11 +34,13 @@ router.use("/public", publicRoutes);
 router.use("/admin/auth", adminAuthRoutes);
 router.use("/author/auth", authorAuthRoutes);
 router.use("/admin/categories", categoryRoutes);
+router.use("/admin/subcategories", subCategoryRoutes); // <-- Added
 router.use("/admin/users", userRoutes);
 router.use("/site-info", siteInfoRoutes);
 router.use("/author-enquiries", authorEnquiryRoutes);
 router.use("/packages", packageRoutes);
 router.use("/page-seo", pageSeoRoutes);
+router.use("/write-for-us", writeForUsRoutes);
 
 // New Blog & Media routes
 router.use("/upload", uploadRoutes);

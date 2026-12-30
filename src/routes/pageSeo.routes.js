@@ -1,9 +1,12 @@
 const express = require("express");
-const { protect } = require("../middlewares/auth.middleware");
+const { protectForRoles } = require("../middlewares/auth.middleware");
 const { authorizeRoles } = require("../middlewares/rbac.middleware");
 const { validate } = require("../middlewares/validate.middleware");
 const { ROLES } = require("../constants/roles");
-const { upsertPageSeoSchema } = require("../validations/pageSeo.validation");
+const {
+  pageSlugParamSchema,
+  upsertPageSeoSchema,
+} = require("../validations/pageSeo.validation");
 const {
   getPublicPageSeo,
   listAllPageSeo,
@@ -14,12 +17,12 @@ const {
 const router = express.Router();
 
 // Public: Fetch SEO for any static page by slug (e.g., /public/offers)
-router.get("/public/:slug", getPublicPageSeo);
+router.get("/public/:slug", validate(pageSlugParamSchema), getPublicPageSeo);
 
 // Admin & Super Admin: List all page SEO configs
 router.get(
   "/admin/list",
-  protect,
+  protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SEO_MANAGER),
   authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN , ROLES.SEO_MANAGER),
   listAllPageSeo
 );
@@ -27,7 +30,7 @@ router.get(
 // Admin & Super Admin: Create or update SEO for a page slug
 router.put(
   "/admin/:slug",
-  protect,
+  protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SEO_MANAGER),
   authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN ,ROLES.SEO_MANAGER),
   validate(upsertPageSeoSchema),
   upsertPageSeo
@@ -36,8 +39,9 @@ router.put(
 // Admin & Super Admin: Delete a page SEO config
 router.delete(
   "/admin/:slug",
-  protect,
+  protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
+  validate(pageSlugParamSchema),
   deletePageSeo
 );
 

@@ -16,9 +16,10 @@ const categoryItemSchema = new mongoose.Schema(
       required: true,
     },
     subcategories: [
-      {
-        type: mongoose.Schema.Types.ObjectId,
-      },
+     {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "SubCategory",
+  },
     ],
   },
   { _id: false }

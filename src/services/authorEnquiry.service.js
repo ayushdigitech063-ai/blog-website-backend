@@ -2,10 +2,16 @@ const { AuthorEnquiry } = require("../models/AuthorEnquiry.model");
 const { User } = require("../models/User.model");
 const { ROLES } = require("../constants/roles");
 const { createApiError } = require("../utils/ApiError");
+const { generateUniqueSlug } = require("../utils/slugify");
 const {
   uploadBufferToCloudinary,
   deleteFromCloudinary,
 } = require("../utils/cloudinary");
+
+const escapeRegex = (str = "") =>
+  String(str)
+    .slice(0, 100)
+    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const submitAuthorEnquiryService = async (payload, file) => {
   const normalizedEmail = payload.email.toLowerCase().trim();
@@ -13,11 +19,15 @@ const submitAuthorEnquiryService = async (payload, file) => {
   // 1. Check duplicate BEFORE touching Cloudinary
   const existingUser = await User.findOne({
     email: normalizedEmail,
-    isDeleted: { $ne: true },
-  }).select("_id");
+  }).select("_id isDeleted");
 
   if (existingUser) {
-    throw createApiError(409, "An account with this email already exists");
+    throw createApiError(
+      409,
+      existingUser.isDeleted
+        ? "An account with this email was previously removed. Please contact support."
+        : "An account with this email already exists"
+    );
   }
 
   const pendingEnquiry = await AuthorEnquiry.findOne({
@@ -88,11 +98,14 @@ const listAuthorEnquiriesService = async (query = {}) => {
   if (query.userType) filter.userType = query.userType;
 
   if (query.search) {
-    filter.$or = [
-      { name: { $regex: query.search, $options: "i" } },
-      { email: { $regex: query.search, $options: "i" } },
-      { "companyDetails.companyName": { $regex: query.search, $options: "i" } },
-    ];
+    const safeSearch = escapeRegex(query.search.trim());
+    if (safeSearch) {
+      filter.$or = [
+        { name: { $regex: safeSearch, $options: "i" } },
+        { email: { $regex: safeSearch, $options: "i" } },
+        { "companyDetails.companyName": { $regex: safeSearch, $options: "i" } },
+      ];
+    }
   }
 
   const [enquiries, total] = await Promise.all([
@@ -129,76 +142,101 @@ const getAuthorEnquiryByIdService = async (enquiryId) => {
 };
 
 const approveAuthorEnquiryService = async (enquiryId, payload, adminUser) => {
-  const enquiry = await AuthorEnquiry.findById(enquiryId);
-  if (!enquiry) {
-    throw createApiError(404, "Author enquiry not found");
-  }
-
-  if (enquiry.status !== "pending") {
-    throw createApiError(400, `Enquiry has already been ${enquiry.status}`);
-  }
-
-  const existingUser = await User.findOne({
-    email: enquiry.email,
-    isDeleted: { $ne: true },
-  }).select("_id");
-
-  if (existingUser) {
-    throw createApiError(
-      409,
-      "A user with this email already exists in the system"
-    );
-  }
-
-  // Create actual Author user (User pre-save hook hashes password)
-  const newUser = await User.create({
-    name: enquiry.name,
-    email: enquiry.email,
-    phone: enquiry.phone,
-    password: payload.password,
-    role: ROLES.AUTHOR,
-    userType: enquiry.userType,
-    avatar: enquiry.avatar?.url || "",
-    bio: enquiry.bio || "",
-    socialLinks: enquiry.socialLinks,
-    freelancerProfiles: enquiry.freelancerProfiles,
-    companyDetails: enquiry.companyDetails,
-    isActive: true,
-    createdBy: adminUser._id,
-    updatedBy: adminUser._id,
-  });
-
-  enquiry.status = "approved";
-  enquiry.reviewedBy = adminUser._id;
-  enquiry.reviewedAt = new Date();
-  enquiry.createdUserId = newUser._id;
-  await enquiry.save();
-
-  const safeUser = await User.findById(newUser._id).select(
-    "-password -refreshToken"
+  // Atomically claim the enquiry to prevent double-approval race conditions
+  const enquiry = await AuthorEnquiry.findOneAndUpdate(
+    { _id: enquiryId, status: "pending" },
+    { $set: { status: "processing" } },
+    { new: true }
   );
 
-  return {
-    enquiry,
-    author: safeUser,
-  };
+  if (!enquiry) {
+    const exists = await AuthorEnquiry.findById(enquiryId).select("status");
+    if (!exists) {
+      throw createApiError(404, "Author enquiry not found");
+    }
+    throw createApiError(409, `Enquiry has already been ${exists.status}`);
+  }
+
+  try {
+    const existingUser = await User.findOne({
+      email: enquiry.email,
+    }).select("_id isDeleted");
+
+    if (existingUser) {
+      throw createApiError(
+        409,
+        existingUser.isDeleted
+          ? "A previously removed account with this email already exists in the system"
+          : "A user with this email already exists in the system"
+      );
+    }
+
+    // Generate unique slug so public author profile & blog routes work
+    const slug = await generateUniqueSlug(User, enquiry.name);
+
+    // Create actual Author user (User pre-save hook hashes password)
+    const newUser = await User.create({
+      name: enquiry.name,
+      slug,
+      email: enquiry.email,
+      phone: enquiry.phone,
+      password: payload.password,
+      role: ROLES.AUTHOR,
+      userType: enquiry.userType,
+      avatar: enquiry.avatar?.url || "",
+      bio: enquiry.bio || "",
+      socialLinks: enquiry.socialLinks,
+      freelancerProfiles: enquiry.freelancerProfiles,
+      companyDetails: enquiry.companyDetails,
+      isActive: true,
+      createdBy: adminUser._id,
+      updatedBy: adminUser._id,
+    });
+
+    enquiry.status = "approved";
+    enquiry.reviewedBy = adminUser._id;
+    enquiry.reviewedAt = new Date();
+    enquiry.createdUserId = newUser._id;
+    await enquiry.save();
+
+    const safeUser = await User.findById(newUser._id).select(
+      "-password -refreshToken"
+    );
+
+    return {
+      enquiry,
+      author: safeUser,
+    };
+  } catch (error) {
+    // Revert lock back to pending if approval fails
+    await AuthorEnquiry.findByIdAndUpdate(enquiryId, {
+      $set: { status: "pending" },
+    }).catch(() => {});
+    throw error;
+  }
 };
 
 const rejectAuthorEnquiryService = async (enquiryId, payload, adminUser) => {
-  const enquiry = await AuthorEnquiry.findById(enquiryId);
+  const enquiry = await AuthorEnquiry.findOneAndUpdate(
+    { _id: enquiryId, status: "pending" },
+    {
+      $set: {
+        status: "rejected",
+        rejectionReason: payload.rejectionReason,
+        reviewedBy: adminUser._id,
+        reviewedAt: new Date(),
+      },
+    },
+    { new: true }
+  );
+
   if (!enquiry) {
-    throw createApiError(404, "Author enquiry not found");
+    const exists = await AuthorEnquiry.findById(enquiryId).select("status");
+    if (!exists) {
+      throw createApiError(404, "Author enquiry not found");
+    }
+    throw createApiError(400, `Enquiry has already been ${exists.status}`);
   }
-
-  if (enquiry.status !== "pending") {
-    throw createApiError(400, `Enquiry has already been ${enquiry.status}`);
-  }
-
-  enquiry.status = "rejected";
-  enquiry.rejectionReason = payload.rejectionReason;
-  enquiry.reviewedBy = adminUser._id;
-  enquiry.reviewedAt = new Date();
-  await enquiry.save();
 
   return enquiry;
 };

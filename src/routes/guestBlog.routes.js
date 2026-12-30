@@ -1,13 +1,15 @@
 const express = require("express");
 const { uploadImage } = require("../middlewares/upload.middleware");
 const { validate } = require("../middlewares/validate.middleware");
-const { protect } = require("../middlewares/auth.middleware");
+const { protectForRoles } = require("../middlewares/auth.middleware");
 const { authorizeRoles } = require("../middlewares/rbac.middleware");
 const { ROLES } = require("../constants/roles");
 const {
   submitGuestBlogSchema,
   approveGuestBlogSchema,
   rejectGuestBlogSchema,
+  guestBlogIdParamSchema,
+  listGuestBlogsQuerySchema,
 } = require("../validations/blog.validation");
 const {
   submitGuestBlog,
@@ -30,19 +32,21 @@ router.post(
 // Admin & Super Admin only
 router.get(
   "/admin/list",
-  protect,
+  protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
+  validate(listGuestBlogsQuerySchema),
   listGuestBlogEnquiries
 );
 router.get(
   "/admin/details/:id",
-  protect,
+  protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
+  validate(guestBlogIdParamSchema),
   getGuestBlogEnquiryById
 );
 router.patch(
   "/admin/approve/:id",
-  protect,
+  protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   uploadImage.single("featuredImage"),
   validate(approveGuestBlogSchema),
@@ -50,7 +54,7 @@ router.patch(
 );
 router.patch(
   "/admin/reject/:id",
-  protect,
+  protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   validate(rejectGuestBlogSchema),
   rejectGuestBlogEnquiry

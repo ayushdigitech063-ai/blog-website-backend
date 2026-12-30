@@ -7,7 +7,7 @@ const {
   getCurrentAdmin,
   logoutAdmin,
 } = require("../controllers/adminAuth.controller");
-const { protect } = require("../middlewares/auth.middleware");
+const { protectForRoles } = require("../middlewares/auth.middleware");
 const { authorizeRoles } = require("../middlewares/rbac.middleware");
 const { validate } = require("../middlewares/validate.middleware");
 const {
@@ -39,7 +39,7 @@ router.post(
   refreshSeoManagerToken
 );
 
-router.get("/me", protect, authorizeRoles(...internalRoles), getCurrentAdmin);
-router.post("/logout", protect, authorizeRoles(...internalRoles), logoutAdmin);
+router.get("/me", protectForRoles(...internalRoles), authorizeRoles(...internalRoles), getCurrentAdmin);
+router.post("/logout", protectForRoles(...internalRoles), authorizeRoles(...internalRoles), logoutAdmin);
 
 module.exports = router;

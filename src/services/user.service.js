@@ -1,15 +1,25 @@
 const { User } = require("../models/User.model");
 const { Blog } = require("../models/Blog.model");
+const { AuthorPackageHistory } = require("../models/AuthorPackageHistory.model");
 const { createApiError } = require("../utils/ApiError");
 const { ROLES } = require("../constants/roles");
 const {
   uploadBufferToCloudinary,
   deleteFromCloudinary,
 } = require("../utils/cloudinary");
-const { getAuthorQuotaService } = require("./package.service");
+const {
+  getAuthorQuotaService,
+  getBulkAuthorQuotasService,
+} = require("./package.service");
 const { formatCategoriesInDoc } = require("../utils/categoryHelper");
 
 const ADMIN_MANAGED_ROLES = [ROLES.SEO_MANAGER, ROLES.AUTHOR];
+const PUBLIC_PROFILE_ROLES = [
+  ROLES.AUTHOR,
+  ROLES.SUPER_ADMIN,
+  ROLES.ADMIN,
+  ROLES.SEO_MANAGER,
+];
 
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -190,12 +200,16 @@ const updateUserService = async (userId, updateData, actor) => {
     throw createApiError(404, "User not found");
   }
 
+  if (user.role === ROLES.AUTHOR) {
+    throw createApiError(
+      400,
+      "Use /api/v1/admin/users/authors/update/:id to update author accounts"
+    );
+  }
+
   assertCanManageTargetRole(actor.role, user.role, "update");
 
   if (updateData.role !== undefined && updateData.role !== user.role) {
-    if (user.role === ROLES.AUTHOR) {
-      throw createApiError(400, "Cannot change role of an Author account");
-    }
     assertCanManageTargetRole(actor.role, updateData.role, "assign role to");
     user.role = updateData.role;
     user.refreshToken = null;
@@ -311,6 +325,9 @@ const listAuthorsService = async (query, actor) => {
     limit = 20,
   } = query;
 
+  const pageNum = Math.max(1, Number(page) || 1);
+  const limitNum = Math.min(100, Math.max(1, Number(limit) || 20));
+
   const filter = { role: ROLES.AUTHOR };
 
   if (userType) filter.userType = userType;
@@ -329,35 +346,39 @@ const listAuthorsService = async (query, actor) => {
     ];
   }
 
-  const skip = (page - 1) * limit;
+  const skip = (pageNum - 1) * limitNum;
   const [authors, total] = await Promise.all([
     User.find(filter)
       .select("-password -refreshToken")
       .populate("createdBy", "name email role")
       .sort({ createdAt: -1 })
       .skip(skip)
-      .limit(limit)
+      .limit(limitNum)
       .lean(),
     User.countDocuments(filter),
   ]);
 
-  const authorsWithQuota = await Promise.all(
-    authors.map(async (author) => {
-      const quota = await getAuthorQuotaService(author._id);
-      return {
-        ...author,
-        quota,
-      };
-    })
-  );
+  const authorIds = authors.map((author) => author._id);
+  const quotaMap = await getBulkAuthorQuotasService(authorIds);
+
+  const authorsWithQuota = authors.map((author) => ({
+    ...author,
+    quota: quotaMap.get(String(author._id)) || {
+      availablePostCredits: 0,
+      oneTimeCredits: 0,
+      subscriptionCredits: 0,
+      canPost: false,
+      activeBuckets: [],
+    },
+  }));
 
   return {
     authors: authorsWithQuota,
     pagination: {
       total,
-      page,
-      limit,
-      totalPages: Math.ceil(total / limit),
+      page: pageNum,
+      limit: limitNum,
+      totalPages: Math.ceil(total / limitNum),
     },
   };
 };
@@ -488,14 +509,12 @@ const updateAuthorService = async (authorId, updateData, file, actor) => {
   try {
     await author.save();
   } catch (error) {
-    // DB save failed: rollback ONLY the newly uploaded image
     if (newUploadedPublicId) {
       await deleteFromCloudinary(newUploadedPublicId).catch(() => {});
     }
     throw error;
   }
 
-  // DB save succeeded: delete old Cloudinary image if it was replaced/removed
   if (avatarChanged && oldPublicId && oldPublicId !== newUploadedPublicId) {
     await deleteFromCloudinary(oldPublicId).catch(() => {});
   }
@@ -513,12 +532,12 @@ const getPublicAuthorProfileService = async (slug) => {
 
   const author = await User.findOne({
     slug: cleanSlug,
-    role: ROLES.AUTHOR,
+    role: { $in: PUBLIC_PROFILE_ROLES },
     isActive: true,
     isDeleted: { $ne: true },
   })
     .select(
-      "name slug avatar bio userType socialLinks freelancerProfiles companyDetails createdAt"
+      "name slug avatar bio userType role socialLinks freelancerProfiles companyDetails createdAt"
     )
     .lean();
 
@@ -549,7 +568,7 @@ const getPublicAuthorBlogsService = async (slug, query = {}) => {
 
   const author = await User.findOne({
     slug: cleanSlug,
-    role: ROLES.AUTHOR,
+    role: { $in: PUBLIC_PROFILE_ROLES },
     isActive: true,
     isDeleted: { $ne: true },
   })
@@ -560,6 +579,7 @@ const getPublicAuthorBlogsService = async (slug, query = {}) => {
     throw createApiError(404, "Author not found");
   }
 
+  // Includes both own blogs AND guest blogs assigned to this user
   const filter = {
     authorType: "user",
     author: author._id,
@@ -575,7 +595,8 @@ const getPublicAuthorBlogsService = async (slug, query = {}) => {
       .select(
         "title metaTitle slug shortDescription featuredImage categories publishedAt"
       )
-      .populate("categories.category", "name slug seoMeta subCategories")
+      .populate("categories.category", "name slug seoMeta")
+      .populate("categories.subcategories", "name slug seoMeta")
       .lean(),
     Blog.countDocuments(filter),
   ]);
@@ -635,6 +656,18 @@ const hardDeleteUserService = async (userId, actor) => {
 
   if (user.role === ROLES.SUPER_ADMIN) {
     throw createApiError(403, "Cannot permanently delete a Super Admin account");
+  }
+
+  const [hasBlogs, hasPackageHistory] = await Promise.all([
+    Blog.exists({ author: userId }),
+    AuthorPackageHistory.exists({ author: userId }),
+  ]);
+
+  if (hasBlogs || hasPackageHistory) {
+    throw createApiError(
+      409,
+      "Cannot permanently delete user because blogs or package history exist for this account. Use soft delete instead."
+    );
   }
 
   const oldPublicId = extractCloudinaryPublicId(user.avatar);
