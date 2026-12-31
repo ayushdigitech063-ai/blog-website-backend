@@ -307,7 +307,7 @@ const listBlogsService = async (query = {}, currentUser = null) => {
   if (isPublic) {
     // Email/phone are filtered safely inside sanitizePublicBlog based on showEmail/showPhone flags
     listQuery = listQuery
-      .select("-createdBy -updatedBy -guestEnquiryId")
+      .select("-createdBy -updatedBy -guestEnquiryId -source -isDeleted -deletedAt -__v")
       .populate("author", PUBLIC_AUTHOR_FIELDS);
   } else {
     listQuery = listQuery
@@ -343,7 +343,7 @@ const getPublicBlogByIdOrSlugService = async (identifier) => {
   };
 
   const blog = await Blog.findOne(filter)
-    .select("-createdBy -updatedBy -guestEnquiryId")
+    .select("-createdBy -updatedBy -guestEnquiryId -source -isDeleted -deletedAt -__v")
     .populate("categories.category", "name slug seoMeta")
     .populate("categories.subcategories", "name slug seoMeta")
     .populate({
@@ -353,7 +353,6 @@ const getPublicBlogByIdOrSlugService = async (identifier) => {
     })
     .lean();
 
-  // ✅ Return 404 if blog doesn't exist or its registered author is deactivated/deleted
   if (!blog || (blog.authorType === "user" && !blog.author)) {
     throw createApiError(404, "Blog not found");
   }
