@@ -23,3 +23,5 @@ tmp/
 Thumbs.db
 .vscode/
 .idea/
+
+src/scripts/seedAdmin.js
