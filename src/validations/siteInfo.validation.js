@@ -38,6 +38,23 @@ const updateSiteInfoSchema = z.object({
           website: optionalUrl,
         })
         .optional(),
+      footerDescription: z
+        .string()
+        .trim()
+        .max(300, "Footer description cannot exceed 300 characters")
+        .optional(),
+      navbarCategoryLimit: z.coerce
+        .number()
+        .int("Must be a whole number")
+        .min(0, "Minimum limit is 0")
+        .max(20, "Maximum limit is 20")
+        .optional(),
+      footerCategoryLimit: z.coerce
+        .number()
+        .int("Must be a whole number")
+        .min(0, "Minimum limit is 0")
+        .max(20, "Maximum limit is 20")
+        .optional(),
     })
     .refine((data) => Object.keys(data).length > 0, {
       message: "At least one field must be provided for update",

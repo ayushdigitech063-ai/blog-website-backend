@@ -9,6 +9,7 @@ const {
 } = require("../validations/pageSeo.validation");
 const {
   getPublicPageSeo,
+  getPublicFooterLinks,
   listAllPageSeo,
   upsertPageSeo,
   deletePageSeo,
@@ -16,27 +17,25 @@ const {
 
 const router = express.Router();
 
-// Public: Fetch SEO for any static page by slug (e.g., /public/offers)
+router.get("/public/footer-links", getPublicFooterLinks);
+
 router.get("/public/:slug", validate(pageSlugParamSchema), getPublicPageSeo);
 
-// Admin & Super Admin: List all page SEO configs
 router.get(
   "/admin/list",
   protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SEO_MANAGER),
-  authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN , ROLES.SEO_MANAGER),
+  authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SEO_MANAGER),
   listAllPageSeo
 );
 
-// Admin & Super Admin: Create or update SEO for a page slug
 router.put(
   "/admin/:slug",
   protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SEO_MANAGER),
-  authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN ,ROLES.SEO_MANAGER),
+  authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SEO_MANAGER),
   validate(upsertPageSeoSchema),
   upsertPageSeo
 );
 
-// Admin & Super Admin: Delete a page SEO config
 router.delete(
   "/admin/:slug",
   protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN),

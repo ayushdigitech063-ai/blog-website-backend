@@ -14,6 +14,7 @@ const packageRoutes = require("./package.routes");
 const pageSeoRoutes = require("./pageSeo.routes");
 const writeForUsRoutes = require("./writeForUs.routes");
 const bannerRoutes = require("./banner.routes"); // <-- Added
+const aboutUsRoutes = require("./aboutUs.routes");
 const { sendResponse } = require("../utils/ApiResponse");
 
 const router = express.Router();
@@ -43,6 +44,7 @@ router.use("/packages", packageRoutes);
 router.use("/page-seo", pageSeoRoutes);
 router.use("/write-for-us", writeForUsRoutes);
 router.use("/banners", bannerRoutes); // <-- Added
+router.use("/about-us", aboutUsRoutes);
 
 // New Blog & Media routes
 router.use("/upload", uploadRoutes);

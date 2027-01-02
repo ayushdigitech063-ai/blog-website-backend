@@ -1,6 +1,6 @@
 const { SiteInfo } = require("../models/SiteInfo.model");
 
-const DEFAULT_SITE_INFO = {
+const DEFAULT_PUBLIC_SITE_INFO = {
   email: "",
   phoneNumbers: [],
   socialLinks: {
@@ -11,19 +11,27 @@ const DEFAULT_SITE_INFO = {
     youtube: "",
     website: "",
   },
+  footerDescription: "",
+};
+
+const DEFAULT_ADMIN_SITE_INFO = {
+  ...DEFAULT_PUBLIC_SITE_INFO,
+  navbarCategoryLimit: 5,
+  footerCategoryLimit: 5,
 };
 
 const getSiteInfoService = async (isPublic = true) => {
   const query = SiteInfo.findOne({ key: "default" });
 
   if (isPublic) {
-    query.select("email phoneNumbers socialLinks updatedAt -_id");
+    // Public API hides navbarCategoryLimit & footerCategoryLimit
+    query.select("email phoneNumbers socialLinks footerDescription updatedAt -_id");
   } else {
     query.populate("updatedBy", "name email role");
   }
 
   const info = await query.lean();
-  return info || DEFAULT_SITE_INFO;
+  return info || (isPublic ? DEFAULT_PUBLIC_SITE_INFO : DEFAULT_ADMIN_SITE_INFO);
 };
 
 const upsertSiteInfoService = async (payload, currentUser) => {
@@ -45,10 +53,22 @@ const upsertSiteInfoService = async (payload, currentUser) => {
     });
   }
 
+  if (payload.footerDescription !== undefined) {
+    updateData.footerDescription = payload.footerDescription;
+  }
+
+  if (payload.navbarCategoryLimit !== undefined) {
+    updateData.navbarCategoryLimit = payload.navbarCategoryLimit;
+  }
+
+  if (payload.footerCategoryLimit !== undefined) {
+    updateData.footerCategoryLimit = payload.footerCategoryLimit;
+  }
+
   const info = await SiteInfo.findOneAndUpdate(
     { key: "default" },
     { $set: updateData, $setOnInsert: { key: "default" } },
-    { new: true, upsert: true, runValidators: true }
+    { returnDocument: "after", upsert: true, runValidators: true }
   ).populate("updatedBy", "name email role");
 
   return info;

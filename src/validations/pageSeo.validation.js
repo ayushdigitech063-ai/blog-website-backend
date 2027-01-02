@@ -31,26 +31,27 @@ const upsertPageSeoSchema = z.object({
     slug: z.string().trim().min(1, "Page slug is required").max(120),
   }),
   body: z.object({
-    pageName: z.string().trim().min(2, "Page name is required").max(100),
-    seoMeta: z.object({
-      metaTitle: z
-        .string()
-        .trim()
-        .max(70, "Meta title cannot exceed 70 characters")
-        .optional()
-        .default(""),
-      metaDescription: z
-        .string()
-        .trim()
-        .max(160, "Meta description cannot exceed 160 characters")
-        .optional()
-        .default(""),
-      focusKeyword: z.string().trim().optional().default(""),
-      secondaryKeywords: z.preprocess(
-        parseKeywordsField,
-        z.array(z.string()).optional().default([])
-      ),
-    }),
+    pageName: z.string().trim().min(2, "Page name is required").max(100).optional(),
+    seoMeta: z
+      .object({
+        metaTitle: z
+          .string()
+          .trim()
+          .max(70, "Meta title cannot exceed 70 characters")
+          .optional(),
+        metaDescription: z
+          .string()
+          .trim()
+          .max(160, "Meta description cannot exceed 160 characters")
+          .optional(),
+        focusKeyword: z.string().trim().optional(),
+        secondaryKeywords: z
+          .preprocess(parseKeywordsField, z.array(z.string()))
+          .optional(),
+      })
+      .optional(),
+    showInFooter: z.boolean().optional(),
+    footerOrder: z.coerce.number().int().min(0).optional(),
   }),
 });
 

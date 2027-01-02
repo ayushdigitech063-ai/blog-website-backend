@@ -12,7 +12,7 @@ const categorySchema = new mongoose.Schema(
       type: String,
       unique: true,
       lowercase: true,
-      index: true,
+      trim: true,
     },
     description: {
       type: String,
@@ -26,7 +26,17 @@ const categorySchema = new mongoose.Schema(
     navbarOrder: {
       type: Number,
       min: 1,
-      max: 7,
+      max: 20,
+      default: null,
+    },
+    showInFooter: {
+      type: Boolean,
+      default: false,
+    },
+    footerOrder: {
+      type: Number,
+      min: 1,
+      max: 20,
       default: null,
     },
     seoMeta: {
@@ -51,13 +61,20 @@ const categorySchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+categorySchema.index({ showInNavbar: 1, navbarOrder: 1 });
+categorySchema.index({ showInFooter: 1, footerOrder: 1 });
+
 categorySchema.pre("validate", function () {
-  if (this.isModified("name") && this.name) {
+  if (this.isModified("name") && !this.isModified("slug") && this.name) {
     this.slug = createSlug(this.name);
   }
   if (!this.showInNavbar || !this.isActive) {
     this.showInNavbar = false;
     this.navbarOrder = null;
+  }
+  if (!this.showInFooter || !this.isActive) {
+    this.showInFooter = false;
+    this.footerOrder = null;
   }
 });
 

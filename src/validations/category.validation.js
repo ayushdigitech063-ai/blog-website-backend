@@ -72,8 +72,16 @@ const createCategorySchema = z.object({
     navbarOrder: z
       .number()
       .int("Navbar order must be an integer")
-      .min(1, "Navbar order must be between 1 and 7")
-      .max(7, "Navbar order cannot exceed 7")
+      .min(1, "Navbar order must be at least 1")
+      .max(20, "Navbar order cannot exceed 20")
+      .nullable()
+      .optional(),
+    showInFooter: z.boolean().optional().default(false),
+    footerOrder: z
+      .number()
+      .int("Footer order must be an integer")
+      .min(1, "Footer order must be at least 1")
+      .max(20, "Footer order cannot exceed 20")
       .nullable()
       .optional(),
     seoMeta: seoMetaSchema.optional().default({}),
@@ -87,14 +95,28 @@ const updateCategorySchema = z.object({
   body: z
     .object({
       name: z.string().min(2).max(60).trim().optional(),
+      slug: z
+        .string()
+        .trim()
+        .min(1, "Slug cannot be empty")
+        .max(120, "Slug cannot exceed 120 characters")
+        .optional(),
       description: z.string().max(300).optional(),
       subCategories: z.array(subCategoryUpdateItemSchema).optional(),
       showInNavbar: z.boolean().optional(),
       navbarOrder: z
         .number()
         .int("Navbar order must be an integer")
-        .min(1, "Navbar order must be between 1 and 7")
-        .max(7, "Navbar order cannot exceed 7")
+        .min(1, "Navbar order must be at least 1")
+        .max(20, "Navbar order cannot exceed 20")
+        .nullable()
+        .optional(),
+      showInFooter: z.boolean().optional(),
+      footerOrder: z
+        .number()
+        .int("Footer order must be an integer")
+        .min(1, "Footer order must be at least 1")
+        .max(20, "Footer order cannot exceed 20")
         .nullable()
         .optional(),
       seoMeta: z
@@ -125,11 +147,11 @@ const reorderNavbarSchema = z.object({
       .array(
         z.object({
           id: z.string().regex(objectIdRegex, "Invalid category ID"),
-          navbarOrder: z.number().int().min(1).max(7),
+          navbarOrder: z.number().int().min(1).max(20),
         })
       )
       .min(1, "At least one category is required")
-      .max(7, "Maximum 7 categories allowed in navbar")
+      .max(20, "Maximum 20 categories allowed in navbar")
       .superRefine((items, ctx) => {
         const orders = items.map((i) => i.navbarOrder);
         const ids = items.map((i) => i.id);
@@ -137,6 +159,36 @@ const reorderNavbarSchema = z.object({
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
             message: "Duplicate navbarOrder values are not allowed",
+          });
+        }
+        if (new Set(ids).size !== ids.length) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "Duplicate category IDs are not allowed",
+          });
+        }
+      }),
+  }),
+});
+
+const reorderFooterSchema = z.object({
+  body: z.object({
+    items: z
+      .array(
+        z.object({
+          id: z.string().regex(objectIdRegex, "Invalid category ID"),
+          footerOrder: z.number().int().min(1).max(20),
+        })
+      )
+      .min(1, "At least one category is required")
+      .max(20, "Maximum 20 categories allowed in footer")
+      .superRefine((items, ctx) => {
+        const orders = items.map((i) => i.footerOrder);
+        const ids = items.map((i) => i.id);
+        if (new Set(orders).size !== orders.length) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "Duplicate footerOrder values are not allowed",
           });
         }
         if (new Set(ids).size !== ids.length) {
@@ -160,5 +212,6 @@ module.exports = {
   updateCategorySchema,
   toggleCategoryStatusSchema,
   reorderNavbarSchema,
+  reorderFooterSchema,
   categoryIdParamSchema,
 };

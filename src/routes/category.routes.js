@@ -4,6 +4,7 @@ const {
   getAdminCategories,
   updateCategory,
   reorderNavbarCategories,
+  reorderFooterCategories,
   deleteCategory,
   toggleCategoryStatus,
 } = require("../controllers/category.controller");
@@ -14,6 +15,7 @@ const {
   createCategorySchema,
   updateCategorySchema,
   reorderNavbarSchema,
+  reorderFooterSchema,
   categoryIdParamSchema,
   toggleCategoryStatusSchema,
 } = require("../validations/category.validation");
@@ -21,17 +23,14 @@ const { ROLES } = require("../constants/roles");
 
 const router = express.Router();
 
-// Is file ke sabhi routes login-protected hain
 router.use(protectForRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SEO_MANAGER));
 
-// Admin View Route
 router.get(
   "/all",
   authorizeRoles(ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SEO_MANAGER),
   getAdminCategories
 );
 
-// Super Admin Exclusive Write Routes
 router.post(
   "/create",
   authorizeRoles(ROLES.SUPER_ADMIN),
@@ -44,6 +43,13 @@ router.patch(
   authorizeRoles(ROLES.SUPER_ADMIN),
   validate(reorderNavbarSchema),
   reorderNavbarCategories
+);
+
+router.patch(
+  "/footer/reorder",
+  authorizeRoles(ROLES.SUPER_ADMIN),
+  validate(reorderFooterSchema),
+  reorderFooterCategories
 );
 
 router.patch(
