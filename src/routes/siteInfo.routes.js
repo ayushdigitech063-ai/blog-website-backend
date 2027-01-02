@@ -15,7 +15,7 @@ const router = express.Router();
 // Public route (for header / footer / contact UI)
 router.get("/public", getPublicSiteInfo);
 
-//  Super Admin only
+// Super Admin only
 router.get(
   "/admin",
   protectForRoles(ROLES.SUPER_ADMIN),

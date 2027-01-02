@@ -5,7 +5,7 @@ const pageSeoSchema = new mongoose.Schema(
     pageName: {
       type: String,
       required: true,
-      trim: true, // Admin panel readable name: e.g., "Offers & Pricing"
+      trim: true,
     },
     slug: {
       type: String,
@@ -13,7 +13,6 @@ const pageSeoSchema = new mongoose.Schema(
       unique: true,
       lowercase: true,
       trim: true,
-      index: true, // e.g., "home", "about-us", "offers", "become-an-author"
     },
     seoMeta: {
       metaTitle: {
@@ -38,6 +37,15 @@ const pageSeoSchema = new mongoose.Schema(
         default: [],
       },
     },
+    showInFooter: {
+      type: Boolean,
+      default: false,
+    },
+    footerOrder: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     updatedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -46,6 +54,8 @@ const pageSeoSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+pageSeoSchema.index({ showInFooter: 1, footerOrder: 1 });
 
 const PageSeo = mongoose.model("PageSeo", pageSeoSchema);
 

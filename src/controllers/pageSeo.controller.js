@@ -3,6 +3,7 @@ const { sendResponse } = require("../utils/ApiResponse");
 const { createApiError } = require("../utils/ApiError");
 const {
   getPublicPageSeoService,
+  getPublicFooterLinksService,
   listAllPageSeoService,
   upsertPageSeoService,
   deletePageSeoService,
@@ -14,6 +15,11 @@ const getPublicPageSeo = asyncHandler(async (req, res) => {
     throw createApiError(404, "Page SEO not found");
   }
   return sendResponse(res, 200, data, "Page SEO fetched successfully");
+});
+
+const getPublicFooterLinks = asyncHandler(async (req, res) => {
+  const links = await getPublicFooterLinksService();
+  return sendResponse(res, 200, { links }, "Footer quick links fetched successfully");
 });
 
 const listAllPageSeo = asyncHandler(async (req, res) => {
@@ -40,6 +46,7 @@ const deletePageSeo = asyncHandler(async (req, res) => {
 
 module.exports = {
   getPublicPageSeo,
+  getPublicFooterLinks,
   listAllPageSeo,
   upsertPageSeo,
   deletePageSeo,

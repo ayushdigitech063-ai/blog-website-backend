@@ -30,6 +30,24 @@ const siteInfoSchema = new mongoose.Schema(
       youtube: { type: String, trim: true, default: "" },
       website: { type: String, trim: true, default: "" },
     },
+    footerDescription: {
+      type: String,
+      trim: true,
+      maxlength: 300,
+      default: "",
+    },
+    navbarCategoryLimit: {
+      type: Number,
+      default: 5,
+      min: 0,
+      max: 20,
+    },
+    footerCategoryLimit: {
+      type: Number,
+      default: 5,
+      min: 0,
+      max: 20,
+    },
     updatedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
